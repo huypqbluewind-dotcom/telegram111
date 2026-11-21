@@ -750,6 +750,7 @@ const OBJECTIVE_EVENT = {
   MESSAGES: 'messages', OUTCOME_MESSAGES: 'messages'
 };
 function evForCampaign(campaignId, projEv, campStore) {
+  if (projEv === 'purchase') return 'purchase';   // dự án bán hàng (SL): luôn đếm lượt mua, không đổi theo objective
   const c = (campStore || {})[campaignId];
   if (c && c.objective) return OBJECTIVE_EVENT[c.objective] || projEv;
   return projEv;
