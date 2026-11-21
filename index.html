@@ -704,7 +704,8 @@ const LS = {
 
 // ---------- cài đặt ----------
 const DEFAULT_SETTINGS = {
-  targets: { GD: 130000, AI: 0, TT: 0, SL: 0 },       // CPR mục tiêu (GD = 130k), 0 = tự động theo TB 7 ngày
+  targets: { GD: 130000, AI: 0, TT: 0, SL: 0 },
+  roasTarget: { SL: 0 },   // ROAS mục tiêu (hoà vốn) cho dự án bán hàng, 0 = chưa đặt       // CPR mục tiêu (GD = 130k), 0 = tự động theo TB 7 ngày
   events: { GD: 'complete_registration', AI: 'complete_registration', TT: 'complete_registration', SL: 'purchase' },
   attribution: 'default',                      // default = giống Ads Manager | 1d_click | 7d_click
   killX: 2,        // tắt khi tiêu >= killX × CPR mục tiêu mà 0 kết quả
@@ -721,6 +722,7 @@ function loadSettings() {
   if (!s.gdTarget130) { s.targets = Object.assign({}, s.targets || {}, { GD: 130000 }); s.gdTarget130 = true; LS.set('ao_settings', s); }
   return Object.assign({}, DEFAULT_SETTINGS, s, {
     targets: Object.assign({}, DEFAULT_SETTINGS.targets, s.targets || {}),
+    roasTarget: Object.assign({}, DEFAULT_SETTINGS.roasTarget, s.roasTarget || {}),
     events: Object.assign({}, DEFAULT_SETTINGS.events, s.events || {}),
     plan: Object.assign({ GD: {}, AI: {}, TT: {}, SL: {} }, s.plan || {})
   });
@@ -754,6 +756,14 @@ function evForCampaign(campaignId, projEv, campStore) {
 }
 const PROJ_NAME = { GD: 'Dự án GD', AI: 'Dự án AI', TT: 'Dự án TT', SL: 'Dự án SL', ALL: 'Tất cả dự án' };
 
+// Label cho kết quả theo project
+function resultLabel(proj, short) {
+  if ((proj || currentProject) === 'SL') return short ? 'Mua' : 'Lượt mua';
+  return short ? 'KQ' : 'Kết quả';
+}
+function isSales(proj) { proj = proj || currentProject; return proj === 'SL' || (typeof S !== 'undefined' && S.events && S.events[proj] === 'purchase'); }
+function resultUnit(proj) { return (proj || currentProject) === 'SL' ? 'lượt mua' : 'lead'; }
+
 // ---------- trạng thái ----------
 var currentProject = LS.get('ao_project', 'GD');   // dùng chung với Power BI
 let currentTab = 'todo';
@@ -779,7 +789,7 @@ let lastError = '';
 //  v7: CREATIVE MỆT · KẾ HOẠCH THÁNG · HIỆU QUẢ THEO GIỜ & THỨ
 // =====================================================================
 const EXT = { stamp: '', daily: null, dailyState: '', dailyErr: '', hourly: null, hourlyState: '', hourlyErr: '', tz: [] };
-const CAMP_FIELDS = 'campaign_id,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions';
+const CAMP_FIELDS = 'campaign_id,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values';
 const GMT7 = ['Asia/Ho_Chi_Minh', 'Asia/Saigon', 'Asia/Bangkok', 'Asia/Jakarta', 'Asia/Phnom_Penh', 'Asia/Vientiane'];
 function extStamp() { return D ? D.fetchedAt + '|' + S.attribution + '|' + JSON.stringify(S.events) + '|' + (D.demo ? 1 : 0) : ''; }
 function extReset() { const st = extStamp(); if (EXT.stamp !== st) { EXT.stamp = st; EXT.daily = EXT.hourly = null; EXT.dailyState = EXT.hourlyState = ''; EXT.dailyErr = EXT.hourlyErr = ''; EXT.tz = []; } }
@@ -1099,8 +1109,8 @@ function detectAnomalies() {
           metrics: [
             { l: 'Chi tiêu', v: k(cur.s) + ` (+${spUp}%)` },
             { l: 'TB/ngày 7N', v: k(avg1.s) },
-            { l: 'Kết quả', v: cur.r + ' KQ' + (rDown ? ` (−${rDown}%)` : '') },
-            { l: 'TB KQ/ngày', v: avg1.r.toFixed(1) }
+            { l: resultLabel(), v: cur.r + ' ' + resultLabel(null,true) + (rDown ? ` (−${rDown}%)` : '') },
+            { l: 'TB ' + resultLabel(null,true) + '/ngày', v: avg1.r.toFixed(1) }
           ],
           reason: `Chi tiêu tăng ${spUp}% so với TB/ngày nhưng kết quả ${rDown ? 'giảm ' + rDown + '%' : 'không tăng tương ứng'} — hiệu suất biên đang giảm.` +
             ` Mỗi đồng chi thêm mang lại ít kết quả hơn.` +
@@ -1216,7 +1226,7 @@ function renderAnomalies() {
     if (totT.cpr > 0 && totYD.cpr > 0 && totT.cpr > totYD.cpr * 1.15) warns.push(`CPR tăng ${Math.round((totT.cpr / totYD.cpr - 1) * 100)}% so với hôm qua`);
     if (totT.ctrL < totYD.ctrL * 0.85 && totYD.ctrL > 0) warns.push(`CTR giảm ${Math.round((1 - totT.ctrL / totYD.ctrL) * 100)}%`);
     if (totT.cpm > totYD.cpm * 1.2 && totYD.cpm > 0) warns.push(`CPM tăng ${Math.round((totT.cpm / totYD.cpm - 1) * 100)}%`);
-    if (totT.r < totYD.r * 0.7 && totYD.r >= 3 && ef >= 0.6) warns.push(`Kết quả giảm ${Math.round((1 - totT.r / totYD.r) * 100)}% — cần kiểm tra`);
+    if (totT.r < totYD.r * 0.7 && totYD.r >= 3 && ef >= 0.6) warns.push(`${resultLabel()} giảm ${Math.round((1 - totT.r / totYD.r) * 100)}% — cần kiểm tra`);
   }
 
   // Anomaly counts
@@ -1269,8 +1279,9 @@ function renderSummaryCard(label, tM, ydM, budget, predR, predBudget, ef, isToda
     <div class="row between" style="margin-bottom:10px"><b class="sm">${label}</b>${budget ? `<span class="xs muted">NS: ${k(budget)}/ngày</span>` : ''}</div>
     <div class="rpt-grid">
       <div class="rpt-cell"><div class="rpt-label">Chi tiêu</div><div class="rpt-val">${k(tM.s)}</div><div class="rpt-cmp ${cS.cls}">${cS.txt}</div></div>
-      <div class="rpt-cell"><div class="rpt-label">Kết quả</div><div class="rpt-val">${tM.r}</div><div class="rpt-cmp ${cR.cls}">${cR.txt}</div></div>
-      <div class="rpt-cell"><div class="rpt-label">CPR</div><div class="rpt-val">${tM.cpr > 0 ? k(tM.cpr) : '—'}</div><div class="rpt-cmp ${cCPR.cls}">${cCPR.txt}</div></div>
+      <div class="rpt-cell"><div class="rpt-label">${resultLabel()}</div><div class="rpt-val">${tM.r}</div><div class="rpt-cmp ${cR.cls}">${cR.txt}</div></div>
+      ${isSales() ? `<div class="rpt-cell"><div class="rpt-label">Doanh thu</div><div class="rpt-val">${tM.rv ? k(tM.rv) : '—'}</div><div class="rpt-cmp">${ydM.rv ? 'HQ ' + k(ydM.rv) : ''}</div></div><div class="rpt-cell"><div class="rpt-label">ROAS</div><div class="rpt-val">${tM.s && tM.rv ? tM.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</div><div class="rpt-cmp">${ydM.s && ydM.rv ? 'HQ ' + ydM.roas.toFixed(2).replace('.', ',') + 'x' : ''}</div></div><div class="rpt-cell"><div class="rpt-label">AOV</div><div class="rpt-val">${tM.r && tM.rv ? k(tM.aov) : '—'}</div><div class="rpt-cmp"></div></div>` : ''}
+      <div class="rpt-cell"><div class="rpt-label">${isSales() ? 'CPA' : 'CPR'}</div><div class="rpt-val">${tM.cpr > 0 ? k(tM.cpr) : '—'}</div><div class="rpt-cmp ${cCPR.cls}">${cCPR.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">CTR</div><div class="rpt-val">${tM.imp > 0 ? pct(tM.ctrL) : '—'}</div><div class="rpt-cmp ${cCTR.cls}">${cCTR.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">CPM</div><div class="rpt-val">${tM.cpm > 0 ? k(tM.cpm) : '—'}</div><div class="rpt-cmp ${cCPM.cls}">${cCPM.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">CPC Link</div><div class="rpt-val">${tM.cpc > 0 ? k(tM.cpc) : '—'}</div><div class="rpt-cmp ${cCPC.cls}">${cCPC.txt}</div></div>
@@ -1278,8 +1289,8 @@ function renderSummaryCard(label, tM, ydM, budget, predR, predBudget, ef, isToda
     ${isToday && (predR > 0 || predBudget > 0) ? `<div class="rpt-predict">
       <span class="rpt-predict-icon">🔮</span>
       <div>
-        ${predR > 0 ? `<div class="xs"><b>Dự kiến cuối ngày:</b> ~<b>${predR}</b> lead (theo tốc độ hiện tại${ef < 1 ? ', đã qua ' + Math.round(ef * 100) + '% ngày' : ''})</div>` : ''}
-        ${predBudget > 0 ? `<div class="xs"><b>Tiềm năng từ NS:</b> ~<b>${predBudget}</b> lead (nếu CPR giữ ${tM.cpr > 0 ? k(tM.cpr) : '—'})</div>` : ''}
+        ${predR > 0 ? `<div class="xs"><b>Dự kiến cuối ngày:</b> ~<b>${predR}</b> ${resultUnit()} (theo tốc độ hiện tại${ef < 1 ? ', đã qua ' + Math.round(ef * 100) + '% ngày' : ''})</div>` : ''}
+        ${predBudget > 0 ? `<div class="xs"><b>Tiềm năng từ NS:</b> ~<b>${predBudget}</b> ${resultUnit()} (nếu CPR giữ ${tM.cpr > 0 ? k(tM.cpr) : '—'})</div>` : ''}
       </div>
     </div>` : ''}
   </div>`;
@@ -1296,7 +1307,7 @@ function renderAccSection(ac, anomalies) {
     <summary class="card row between" style="padding:10px;cursor:pointer;gap:6px">
       <div class="grow" style="min-width:0">
         <div class="sm b trunc">${esc(ac.name)}</div>
-        <div class="xs muted">${ac.adsetCount} nhóm QC · Chi: ${k(ac.tM.s)} · ${ac.tM.r} KQ · CPR: ${ac.tM.cpr > 0 ? k(ac.tM.cpr) : '—'} <span class="${cCPR.cls}">${cCPR.txt}</span></div>
+        <div class="xs muted">${ac.adsetCount} nhóm QC · Chi: ${k(ac.tM.s)} · ${ac.tM.r} ${resultLabel(null,true)} · CPR: ${ac.tM.cpr > 0 ? k(ac.tM.cpr) : '—'} <span class="${cCPR.cls}">${cCPR.txt}</span></div>
       </div>
       <span class="row" style="gap:4px;flex:none">
         ${nC ? `<span class="anomaly-cnt crit" style="font-size:10px;padding:1px 5px">${nC}</span>` : ''}
@@ -1422,8 +1433,8 @@ function bhistRow(h) {
     <div class="bhist-metrics">
       <div><span class="bl">NS trước:</span> <span class="bv">${h.from ? k(h.from) : '—'}</span></div>
       <div><span class="bl">NS sau:</span> <span class="bv">${h.to ? k(h.to) : '—'} ${budgetChange ? `<span class="xs ${h.to > h.from ? 'good' : 'bad'}">${budgetChange}</span>` : ''}</span></div>
-      <div><span class="bl">CPR lúc đổi:</span> <span class="bv">${snapCpr}</span> <span class="faint xs">(${snapR} KQ)</span></div>
-      <div><span class="bl">CPR hiện tại:</span> <span class="bv">${curCpr}${cprTrend}</span> <span class="faint xs">(${curR} KQ)</span></div>
+      <div><span class="bl">CPR lúc đổi:</span> <span class="bv">${snapCpr}</span> <span class="faint xs">(${snapR} ${resultLabel(null,true)})</span></div>
+      <div><span class="bl">CPR hiện tại:</span> <span class="bv">${curCpr}${cprTrend}</span> <span class="faint xs">(${curR} ${resultLabel(null,true)})</span></div>
     </div>
     <div class="xs muted" style="margin-top:4px">${h.statusLabel}${h.changeCount > 1 ? ` · <span class="warn">${h.changeCount} lần thay đổi trong 7 ngày</span>` : ''}</div>
   </div>`;
@@ -1484,9 +1495,9 @@ function planCard(p, c) {
   }
   if (P.r) {
     const rR = c.fR / P.r, cls = rR >= 1 ? 'good' : rR >= 0.9 ? 'warn' : 'bad';
-    const txt = rR >= 1 ? 'đạt mục tiêu' : `thiếu ~${nf.format(Math.round(P.r - c.fR))} KQ`;
+    const txt = rR >= 1 ? 'đạt mục tiêu' : `thiếu ~${nf.format(Math.round(P.r - c.fR))} ${resultLabel(null,true)}`;
     h += `<div style="margin-top:10px"><div class="row between sm"><span>Kết quả</span><span class="num"><b>${nf.format(Math.round(mtd.r))}</b> / ${nf.format(P.r)} · ${Math.round(mtd.r / P.r * 100)}%</span></div>${bar(mtd.r / P.r, 'var(--scale)')}
-      <div class="xs">Dự báo cuối tháng <b class="${cls}">${nf.format(Math.round(c.fR))} KQ</b> (${Math.round(rR * 100)}%) — <span class="${cls}">${txt}</span></div></div>`;
+      <div class="xs">Dự báo cuối tháng <b class="${cls}">${nf.format(Math.round(c.fR))} ${resultLabel(null,true)}</b> (${Math.round(rR * 100)}%) — <span class="${cls}">${txt}</span></div></div>`;
   }
   const parts = [];
   if (mtd.r) parts.push(`CPR tháng <b>${k(mtd.cpr)}</b>`);
@@ -1494,8 +1505,8 @@ function planCard(p, c) {
   if (c.allowCpr) parts.push(`CPR tối đa cho phần còn lại <b class="${c.a7.r && c.a7.cpr > c.allowCpr ? 'bad' : 'good'}">${k(c.allowCpr)}</b>`);
   const need = [];
   if (P.b && mtd.s < P.b) need.push(`~${k(c.needS)}/ngày`);
-  if (P.r && mtd.r < P.r) need.push(`~${nf.format(Math.round(c.needR))} KQ/ngày`);
-  h += `<div class="xs muted" style="margin-top:10px;line-height:1.6">${parts.join(' · ')}${need.length ? `<br>Để đúng kế hoạch cần ${need.join(' và ')} trong ${c.remTime.toFixed(1).replace('.', ',')} ngày còn lại · đang chạy ${k(c.a7.s / 7)}/ngày, ${nf.format(Math.round(c.a7.r / 7))} KQ/ngày (TB 7N)` : ''}</div>`;
+  if (P.r && mtd.r < P.r) need.push(`~${nf.format(Math.round(c.needR))} ${resultLabel(null,true)}/ngày`);
+  h += `<div class="xs muted" style="margin-top:10px;line-height:1.6">${parts.join(' · ')}${need.length ? `<br>Để đúng kế hoạch cần ${need.join(' và ')} trong ${c.remTime.toFixed(1).replace('.', ',')} ngày còn lại · đang chạy ${k(c.a7.s / 7)}/ngày, ${nf.format(Math.round(c.a7.r / 7))} ${resultLabel(null,true)}/ngày (TB 7N)` : ''}</div>`;
   if (c.allowCpr && c.a7.r && c.a7.cpr > c.allowCpr * 1.03) h += `<div class="xs bad" style="margin-top:6px;line-height:1.5">⚠️ CPR 7 ngày qua cao hơn mức tối đa cho phép — với ngân sách còn lại sẽ không đủ số kết quả. Cần kéo CPR xuống ~${k(c.allowCpr)} hoặc xin thêm ~${k(Math.max(0, (P.r - mtd.r) * c.a7.cpr - (P.b - mtd.s)))} ngân sách.</div>`;
   if (EXT.dailyErr && EXT.dailyState === 'ok' && !covered(M.m1, M.t)) h += `<div class="xs warn" style="margin-top:6px">Thiếu số liệu một số tài khoản: ${esc(EXT.dailyErr)}</div>`;
   return `<div class="card" style="margin-top:12px">${head}${h}</div>`;
@@ -1542,7 +1553,7 @@ function hwBody(sr) {
   const col = { g: 'var(--scale)', a: '#60a5fa', r: 'var(--kill)', n: '#475569' };
   // thanh CPR: giờ có tiêu mà 0 KQ hiển thị sọc đỏ đầy (tệ nhất)
   const fr = r => isH ? nf.format(Math.round(r)) : r.toFixed(1).replace('.', ',');
-  const metTxt = m => HW.met === 'ctrL' ? pct(m.ctrL) : `${k(m.s)} · ${fr(m.r)} KQ`;
+  const metTxt = m => HW.met === 'ctrL' ? pct(m.ctrL) : `${k(m.s)} · ${fr(m.r)} ${resultLabel(null,true)}`;
   const list = rows.map(x => { const c = cls(x.m);
     return `<div class="row" style="gap:8px;padding:3px 0"><span class="xs b num" style="width:26px;flex:none">${x.lbl}</span>
       <div style="flex:1;min-width:0;height:14px;background:var(--secondary);border-radius:4px;overflow:hidden">${HW.met === 'cpr' && !x.m.r && x.m.s ? '<div style="height:100%;width:100%;background:repeating-linear-gradient(135deg,rgba(251,113,133,.55) 0 5px,rgba(251,113,133,.2) 5px 10px);border-radius:4px" title="Có chi tiêu nhưng 0 kết quả"></div>' : `<div style="height:100%;width:${(val(x.m) / mx * 100).toFixed(1)}%;background:${col[c]};border-radius:4px"></div>`}</div>
@@ -1559,7 +1570,7 @@ function hwBody(sr) {
       if (w0.m.cpr > avg * 1.1) ins.push(`<li class="bad">Khung đắt nhất <b>${lb(w0.h)}</b>: CPR ${k(w0.m.cpr)}, đắt hơn TB ${Math.round((w0.m.cpr / avg - 1) * 100)}% · chiếm ${Math.round(w0.m.s / tot.s * 100)}% chi tiêu.</li>`);
     }
     const night = emptyM(); [0, 1, 2, 3, 4, 5].forEach(h => addInto(night, rows[h].m)); fin(night);
-    if (night.s >= tot.s * 0.05 && (!night.r || night.cpr > avg * 1.3)) ins.push(`<li class="bad">0h–6h tiêu ${k(night.s)} (${Math.round(night.s / tot.s * 100)}%) với CPR ${night.r ? k(night.cpr) : '— (0 KQ)'}.</li>`);
+    if (night.s >= tot.s * 0.05 && (!night.r || night.cpr > avg * 1.3)) ins.push(`<li class="bad">0h–6h tiêu ${k(night.s)} (${Math.round(night.s / tot.s * 100)}%) với CPR ${night.r ? k(night.cpr) : '— (0 ' + resultLabel(null,true) + ')'}.</li>`);
   } else {
     const ok = rows.filter(x => x.m.r > 0);
     if (ok.length >= 4 && avg) {
@@ -1722,11 +1733,20 @@ function pickResult(actions, evKey, row) {
   }
   return 0;
 }
+function pickValue(av) {
+  if (!av) return 0;
+  for (const t of EVENTS.purchase.types) {
+    const a = av.find(x => x.action_type === t);
+    if (a) { const v = (S.attribution !== 'default' && a[S.attribution] != null) ? a[S.attribution] : a.value; return parseFloat(v) || 0; }
+  }
+  return 0;
+}
 function sumAct(arr, type) { if (!arr) return 0; return arr.reduce((s, x) => s + ((!type || x.action_type === type) ? (parseFloat(x.value) || 0) : 0), 0); }
 function parseRow(it, evKey) {
   const row = { s: parseFloat(it.spend || 0), lc: parseInt(it.inline_link_clicks || 0), imp: parseInt(it.impressions || 0), clk: parseInt(it.clicks || 0),
     outbound_clicks: it.outbound_clicks, video_thruplay_watched_actions: it.video_thruplay_watched_actions };
   row.r = pickResult(it.actions, evKey, row);
+  row.rv = pickValue(it.action_values);
   const v3 = sumAct(it.actions, 'video_view');
   if (v3 || it.video_thruplay_watched_actions) {
     row.v3 = v3; row.tp = sumAct(it.video_thruplay_watched_actions, 'video_view');
@@ -1791,7 +1811,7 @@ async function fetchAccountCore(acc, days, store) {
   const [camps, adsets, insAs] = await Promise.all([
     gget(acc.id + '/campaigns', { effective_status: '["ACTIVE"]', fields: 'id,name,daily_budget,lifetime_budget,objective,bid_strategy', limit: 500 }).catch(() => []),
     gget(acc.id + '/adsets', { effective_status: '["ACTIVE"]', fields: 'id,name,daily_budget,lifetime_budget,bid_strategy,learning_stage_info,campaign{id,name,daily_budget,lifetime_budget,objective}', limit: 500 }),
-    insChunks(acc.id, { level: 'adset', fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions' }, days, 3)
+    insChunks(acc.id, { level: 'adset', fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values' }, days, 3)
   ]);
   const base = { accId: acc.id, accName: acc.name, project: proj };
   (camps || []).forEach(c => { store.campaigns[c.id] = Object.assign({}, base, { id: c.id, name: c.name, active: true, on: true, objective: c.objective || '', daily_budget: c.daily_budget ? parseFloat(c.daily_budget) : 0, lifetime_budget: c.lifetime_budget ? parseFloat(c.lifetime_budget) : 0 }); });
@@ -1819,7 +1839,7 @@ async function fetchAccountAds(acc, days, store, A) {
   const proj = acc.project, ev = S.events[proj] || 'complete_registration';
   const [ads, insAd, f7as, f7ad] = await Promise.all([
     gget(acc.id + '/ads', { effective_status: '["ACTIVE","PENDING_REVIEW","DISAPPROVED","WITH_ISSUES","IN_PROCESS","PREAPPROVED"]', fields: 'id,name,adset_id,campaign_id,effective_status,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}', limit: 500 }),
-    insChunks(acc.id, { level: 'ad', fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions' }, days, 3),
+    insChunks(acc.id, { level: 'ad', fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions' }, days, 3),
     gget(acc.id + '/insights', { level: 'adset', date_preset: 'last_7d', fields: 'adset_id,reach,frequency', limit: 500 }).catch(() => []),
     gget(acc.id + '/insights', { level: 'ad', date_preset: 'last_7d', fields: 'ad_id,reach,frequency', limit: 500 }).catch(() => [])
   ]);
@@ -1879,11 +1899,12 @@ async function fetchAll() {
 // =====================================================================
 //  TÍNH TOÁN CHỈ SỐ
 // =====================================================================
-const MKEYS = ['s', 'r', 'lc', 'imp', 'clk', 'v3', 'tp', 'p25', 'p50', 'p75', 'p100'];
-function emptyM() { return { s: 0, r: 0, lc: 0, imp: 0, clk: 0, v3: 0, tp: 0, p25: 0, p50: 0, p75: 0, p100: 0 }; }
+const MKEYS = ['s', 'r', 'rv', 'lc', 'imp', 'clk', 'v3', 'tp', 'p25', 'p50', 'p75', 'p100'];
+function emptyM() { return { s: 0, r: 0, rv: 0, lc: 0, imp: 0, clk: 0, v3: 0, tp: 0, p25: 0, p50: 0, p75: 0, p100: 0 }; }
 function addInto(m, x) { if (x) MKEYS.forEach(key => { m[key] = (m[key] || 0) + (x[key] || 0); }); return m; }
 function scaleM(m, f) { MKEYS.forEach(key => { m[key] = (m[key] || 0) * f; }); return m; }
 function fin(m) {
+  m.roas = m.s > 0 ? (m.rv || 0) / m.s : 0; m.aov = m.r > 0 ? (m.rv || 0) / m.r : 0;
   m.cpr = m.r > 0 ? m.s / m.r : 0; m.ctrL = m.imp > 0 ? m.lc / m.imp * 100 : 0;
   m.cpm = m.imp > 0 ? m.s / m.imp * 1000 : 0; m.cr = m.lc > 0 ? m.r / m.lc * 100 : 0; m.cpc = m.lc > 0 ? m.s / m.lc : 0;
   m.hook = m.imp > 0 && m.v3 ? m.v3 / m.imp * 100 : 0; m.hold = m.v3 > 0 ? m.tp / m.v3 * 100 : 0; m.comp = m.v3 > 0 ? m.p100 / m.v3 * 100 : 0;
@@ -1944,7 +1965,14 @@ function scopeBudget() {
   });
   return b;
 }
-function statusDot(m, K) {
+function roasT(proj) { return +((S.roasTarget || {})[proj]) || 0; }
+function statusDot(m, K, proj) {
+  const RT = proj ? roasT(proj) : 0;
+  if (RT > 0 && isSales(proj)) {
+    if (!m.s) return 'n';
+    if (m.r === 0) return K && m.s >= K ? 'r' : 'n';
+    return m.roas >= RT * 1.15 ? 'g' : m.roas >= RT * 0.85 ? 'a' : 'r';
+  }
   if (!K) return 'n';
   if (m.r === 0) return m.s >= K ? 'r' : 'n';
   if (m.cpr <= K) return 'g';
@@ -2665,11 +2693,11 @@ function renderTodo() {
     <div class="row" style="align-items:baseline;gap:8px;margin-top:4px"><span class="big num">${vnd(m.s)}</span><span class="sm muted">${budget ? pct(spPct, 0) + ' ngân sách' : ''}</span></div>
     ${budget ? `<div class="bar" style="margin:8px 0 4px"><i style="width:${Math.min(100, spPct)}%"></i>${today ? `<u style="left:${Math.min(100, ef * 100)}%" title="Mức nên tiêu giờ này"></u>` : ''}</div><div class="xs muted">${paceLbl}${today ? ' · vạch trắng = mức nên tiêu giờ này' : ''}</div>` : ''}
     <div class="kgrid" style="margin-top:12px">
-      <div class="kpi"><div class="l">Kết quả</div><div class="v num">${nf.format(m.r)}</div><div class="s">TB/ngày 7N: ${avgR.toFixed(1).replace('.', ',')}</div></div>
+      <div class="kpi"><div class="l">${resultLabel()}</div><div class="v num">${nf.format(m.r)}</div><div class="s">TB/ngày 7N: ${avgR.toFixed(1).replace('.', ',')}</div></div>
       <div class="kpi"><div class="l">CPR</div><div class="v num ${cprCls}">${cprTxt}</div><div class="s">${cprSub}</div></div>
       <div class="kpi"><div class="l">CTR link</div><div class="v num">${pct(m.ctrL)}</div><div class="s">7N: ${pct(avg.ctrL)}</div></div>
       <div class="kpi"><div class="l">CPM</div><div class="v num">${k(m.cpm)}</div><div class="s">7N: ${k(avg.cpm)}</div></div>
-      <div class="kpi"><div class="l">Click → KQ</div><div class="v num">${pct(m.cr)}</div><div class="s">${nf.format(m.lc)} click</div></div>
+      <div class="kpi"><div class="l">Click → ${resultLabel(null, true)}</div><div class="v num">${pct(m.cr)}</div><div class="s">${nf.format(m.lc)} click</div></div>
       <div class="kpi"><div class="l">Chi TB/ngày 7N</div><div class="v num">${k(avgDay)}</div><div class="s">CPR 7N: ${avg.r ? k(avg.cpr) : '—'}</div></div>
     </div></div>`;
 
@@ -2985,13 +3013,16 @@ function renderPerf() {
   const days = rangeDays();
   const c = !K || !m.r ? '' : m.cpr <= K ? 'good' : m.cpr <= K * S.cutX ? 'warn' : 'bad';
   { const pmm = projAggKeys(currentProject, prevKeys(), prevF()); const dd = m.r && pmm.r ? dlt(m.cpr, pmm.cpr, 'down').replace('<div class="dt', '<span class="dt').replace('</div>', '</span>') : '';
-    $('ovMini').innerHTML = `${k(m.s)} · ${m.r} KQ · CPR <b class="${c}">${m.r ? k(m.cpr) : '—'}</b> ${dd}`; }
+    $('ovMini').innerHTML = `${k(m.s)} · ${m.r} ${resultLabel(null, true)}${isSales() && m.rv ? ' · ' + k(m.rv) + ' · ' + m.roas.toFixed(2).replace('.', ',') + 'x' : ''} · CPR <b class="${c}">${m.r ? k(m.cpr) : '—'}</b> ${dd}`; }
   const pm = projAggKeys(currentProject, prevKeys(), prevF());
   const kd = (cur, key, kind, ok) => ok ? dlt(cur, pm[key], kind) : '';
   $('perfKpi').innerHTML = `<div class="xs muted" style="margin-bottom:6px">So với ${esc(prevLabel())}</div><div class="kgrid">
     <div class="kpi"><div class="l">Chi tiêu</div><div class="v num">${k(m.s)}</div>${kd(m.s, 's', 'n', true)}</div>
-    <div class="kpi"><div class="l">Kết quả</div><div class="v num">${nf.format(m.r)}</div>${kd(m.r, 'r', 'up', true)}</div>
-    <div class="kpi"><div class="l">CPR · mục tiêu ${K ? k(K) : '—'}</div><div class="v num ${c}">${m.r ? k(m.cpr) : '—'}</div>${kd(m.cpr, 'cpr', 'down', m.r && pm.r)}</div>
+    <div class="kpi"><div class="l">${resultLabel()}</div><div class="v num">${nf.format(m.r)}</div>${kd(m.r, 'r', 'up', true)}</div>
+    <div class="kpi"><div class="l">${isSales() ? 'CPA' : 'CPR'} · mục tiêu ${K ? k(K) : '—'}</div><div class="v num ${c}">${m.r ? k(m.cpr) : '—'}</div>${kd(m.cpr, 'cpr', 'down', m.r && pm.r)}</div>
+    ${isSales() ? `<div class="kpi"><div class="l">Doanh thu</div><div class="v num">${m.rv ? k(m.rv) : '—'}</div>${kd(m.rv, 'rv', 'up', true)}</div>
+    <div class="kpi"><div class="l">ROAS${roasT(currentProject) ? ' · mục tiêu ' + roasT(currentProject) + 'x' : ''}</div><div class="v num ${!roasT(currentProject) || !m.s ? '' : m.roas >= roasT(currentProject) ? 'good' : m.roas >= roasT(currentProject) * 0.85 ? 'warn' : 'bad'}">${m.s && m.rv ? m.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</div>${kd(m.roas, 'roas', 'up', m.s && pm.s)}</div>
+    <div class="kpi"><div class="l">AOV</div><div class="v num">${m.r && m.rv ? k(m.aov) : '—'}</div>${kd(m.aov, 'aov', 'up', m.r && pm.r)}</div>` : ''}
     <div class="kpi"><div class="l">CTR link</div><div class="v num">${pct(m.ctrL)}</div>${kd(m.ctrL, 'ctrL', 'up', m.imp)}</div>
     <div class="kpi"><div class="l">CPM</div><div class="v num">${k(m.cpm)}</div>${kd(m.cpm, 'cpm', 'down', m.imp)}</div>
     <div class="kpi"><div class="l">Click → KQ</div><div class="v num">${pct(m.cr)}</div>${kd(m.cr, 'cr', 'up', m.lc && pm.lc)}</div></div>`;
@@ -3040,8 +3071,9 @@ function renderAmTable() {
   const recMap = {}; RECS.forEach(r => { if (!doneMap[r.key]) recMap[r.ent.level + ':' + r.ent.id] = r; });
   const REC_LBL = { kill: 'Nên tắt', cut: 'Nên giảm', scale: 'Nên tăng', watch: 'Xem lại' };
   const evLbl = EVENTS[S.events[currentProject === 'ALL' ? 'GD' : currentProject]].label.split(' (')[0];
+  const SALES = isSales(); const RT = roasT(currentProject);
   const cols = [
-    ['dl', 'Phân phối', 'l'], ['bud', 'Ngân sách'], ['r', 'Kết quả'], ['cpr', 'Chi phí / kết quả'], ['s', 'Số tiền đã chi tiêu'],
+    ['dl', 'Phân phối', 'l'], ['bud', 'Ngân sách'], ['r', resultLabel()], ...(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS']] : []), ['cpr', 'Chi phí / ' + resultLabel().toLowerCase()], ...(SALES ? [['aov', 'AOV']] : []), ['s', 'Số tiền đã chi tiêu'],
     ['imp', 'Lượt hiển thị'], ['lc', 'Click vào liên kết'], ['ctrL', 'CTR (liên kết)'], ['cpc', 'CPC (liên kết)'], ['cpm', 'CPM'], ['cr', 'Tỷ lệ click → KQ']
   ];
   const arrow = key => amSort.k === key ? `<span class="ar">${amSort.d < 0 ? '▼' : '▲'}</span>` : '';
@@ -3052,7 +3084,7 @@ function renderAmTable() {
   if (!rows.length) h += `<tr><td class="nm" style="color:var(--muted-foreground)">Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.</td>${cols.map(() => '<td></td>').join('')}</tr>`;
   rows.slice(0, 400).forEach(r => {
     const K = targetFor(r.project).v;
-    const dcls = statusDot(r.m, K);
+    const dcls = statusDot(r.m, K, r.project);
     const rec = recMap[r.lvl + ':' + r.id];
     const thumb = r.thumb ? `<img class="thumb" style="width:30px;height:30px" src="${esc(r.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : '';
     const nameEl = r.lvl === 'ad' ? `<span class="lk" data-open="ad:${r.id}">${esc(r.name)}</span>` : `<span class="lk" data-amdrill="${r.lvl}:${r.id}">${esc(r.name)}</span>`;
@@ -3065,13 +3097,16 @@ function renderAmTable() {
     const cp = amCompare && r.pm ? r.pm : null;
     const D_ = (cur, key, kind, ok) => cp && ok ? dlt(cur, cp[key], kind) : '';
     h += `<td><b>${r.m.r ? nf.format(r.m.r) : '—'}</b>${D_(r.m.r, 'r', 'up', true) || (r.m.r ? `<div class="xs faint">${esc(evLbl)}</div>` : '')}</td>`;
+    const rcls = !RT || !r.m.s ? '' : r.m.roas >= RT * 1.15 ? 'good' : r.m.roas >= RT * 0.85 ? 'warn' : 'bad';
+    if (SALES) h += `<td><b>${r.m.rv ? vnd(r.m.rv) : '—'}</b>${D_(r.m.rv, 'rv', 'up', true)}</td><td><b class="${rcls}">${r.m.s && r.m.rv ? r.m.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${D_(r.m.roas, 'roas', 'up', r.m.s && cp && cp.s)}</td>`;
     h += `<td><b class="${dcls === 'g' ? 'good' : dcls === 'a' ? 'warn' : dcls === 'r' ? 'bad' : ''}">${r.m.r ? vnd(r.m.cpr) : '—'}</b>${D_(r.m.cpr, 'cpr', 'down', r.m.r && cp && cp.r)}</td>`;
+    if (SALES) h += `<td>${r.m.r && r.m.rv ? vnd(r.m.aov) : '—'}${D_(r.m.aov, 'aov', 'up', r.m.r && cp && cp.r)}</td>`;
     h += `<td>${r.m.s ? vnd(r.m.s) : '0đ'}${D_(r.m.s, 's', 'n', true)}</td><td>${nf.format(r.m.imp)}${D_(r.m.imp, 'imp', 'n', true)}</td><td>${nf.format(r.m.lc)}${D_(r.m.lc, 'lc', 'up', true)}</td><td>${r.m.imp ? pct(r.m.ctrL) : '—'}${D_(r.m.ctrL, 'ctrL', 'up', r.m.imp)}</td><td>${r.m.lc ? vnd(r.m.cpc) : '—'}${D_(r.m.cpc, 'cpc', 'down', r.m.lc)}</td><td>${r.m.imp ? vnd(r.m.cpm) : '—'}${D_(r.m.cpm, 'cpm', 'down', r.m.imp)}</td><td>${r.m.lc ? pct(r.m.cr) : '—'}${D_(r.m.cr, 'cr', 'up', r.m.lc && cp && cp.lc)}</td></tr>`;
   });
   const t = emptyM(), tp = emptyM(); allRows.forEach(r => { addInto(t, r.m); if (r.pm) addInto(tp, r.pm); }); fin(t); fin(tp);
   const T_ = (cur, key, kind, ok) => amCompare && ok ? dlt(cur, tp[key], kind) : '';
   h += `</tbody><tfoot><tr><td class="nm"><div>Tổng số kết quả</div><div class="xs faint" style="font-weight:500">Đang hiển thị ${rows.length}/${totalAmRows} ${AM_LVL_NAME[amLvl]}</div></td>
-    <td></td><td></td><td>${t.r ? nf.format(t.r) : '—'}${T_(t.r, 'r', 'up', true)}</td><td>${t.r ? vnd(t.cpr) : '—'}${T_(t.cpr, 'cpr', 'down', t.r && tp.r)}</td><td>${vnd(t.s)}${T_(t.s, 's', 'n', true)}</td><td>${nf.format(t.imp)}${T_(t.imp, 'imp', 'n', true)}</td><td>${nf.format(t.lc)}${T_(t.lc, 'lc', 'up', true)}</td><td>${t.imp ? pct(t.ctrL) : '—'}${T_(t.ctrL, 'ctrL', 'up', t.imp)}</td><td>${t.lc ? vnd(t.cpc) : '—'}${T_(t.cpc, 'cpc', 'down', t.lc)}</td><td>${t.imp ? vnd(t.cpm) : '—'}${T_(t.cpm, 'cpm', 'down', t.imp)}</td><td>${t.lc ? pct(t.cr) : '—'}${T_(t.cr, 'cr', 'up', t.lc && tp.lc)}</td></tr></tfoot></table>`;
+    <td></td><td></td><td>${t.r ? nf.format(t.r) : '—'}${T_(t.r, 'r', 'up', true)}</td>${SALES ? `<td>${t.rv ? vnd(t.rv) : '—'}${T_(t.rv, 'rv', 'up', true)}</td><td><b>${t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${T_(t.roas, 'roas', 'up', t.s && tp.s)}</td>` : ''}<td>${t.r ? vnd(t.cpr) : '—'}${T_(t.cpr, 'cpr', 'down', t.r && tp.r)}</td>${SALES ? `<td>${t.r && t.rv ? vnd(t.aov) : '—'}${T_(t.aov, 'aov', 'up', t.r && tp.r)}</td>` : ''}<td>${vnd(t.s)}${T_(t.s, 's', 'n', true)}</td><td>${nf.format(t.imp)}${T_(t.imp, 'imp', 'n', true)}</td><td>${nf.format(t.lc)}${T_(t.lc, 'lc', 'up', true)}</td><td>${t.imp ? pct(t.ctrL) : '—'}${T_(t.ctrL, 'ctrL', 'up', t.imp)}</td><td>${t.lc ? vnd(t.cpc) : '—'}${T_(t.cpc, 'cpc', 'down', t.lc)}</td><td>${t.imp ? vnd(t.cpm) : '—'}${T_(t.cpm, 'cpm', 'down', t.imp)}</td><td>${t.lc ? pct(t.cr) : '—'}${T_(t.cr, 'cr', 'up', t.lc && tp.lc)}</td></tr></tfoot></table>`;
   const wrap = $('amTable'); const sx = wrap.scrollLeft, sy = wrap.scrollTop;
   wrap.innerHTML = h; wrap.scrollLeft = sx; wrap.scrollTop = sy;
   sizeAmWrap();
@@ -3225,7 +3260,7 @@ function renderCreativeTable() {
   list.sort((a, b) => { const va = val(a), vb = val(b); if (typeof va === 'string') return dir * va.localeCompare(vb, 'vi'); if (key === 'cpr' || key === 'rank') return va - vb; return dir * (va - vb); });
   const q = perfQuery.toLowerCase();
   const rows = list.filter(g => !q || (g.name + ' ' + g.ads.map(x => x.name).join(' ')).toLowerCase().includes(q));
-  const cols = [['rank', 'Hạng'], ['n', 'Số QC / nhóm'], ['r', 'Kết quả'], ['cpr', 'Chi phí / kết quả'], ['s', 'Số tiền đã chi tiêu'], ['ctrL', 'CTR (liên kết)'], ['cpm', 'CPM'], ['hook', 'Xem 3 giây / hiển thị'], ['hold', 'ThruPlay / 3 giây'], ['comp', 'Xem hết / 3 giây']];
+  const cols = [['rank', 'Hạng'], ['n', 'Số QC / nhóm'], ['r', resultLabel()], ['cpr', 'Chi phí / ' + resultLabel().toLowerCase()], ['s', 'Số tiền đã chi tiêu'], ['ctrL', 'CTR (liên kết)'], ['cpm', 'CPM'], ['hook', 'Xem 3 giây / hiển thị'], ['hold', 'ThruPlay / 3 giây'], ['comp', 'Xem hết / 3 giây']];
   const arrow = kk => crSort.k === kk ? `<span class="ar">${crSort.d < 0 ? '▼' : '▲'}</span>` : '';
   let h = `<table class="am num"><thead><tr><th class="nm" data-crsort="name">Creative ${arrow('name')}</th>${cols.map(([kk, l]) => `<th data-crsort="${kk}" class="${crSort.k === kk ? 'sorted' : ''}">${l} ${arrow(kk)}</th>`).join('')}</tr></thead><tbody>`;
   if (!rows.length) h += `<tr><td class="nm muted">Không có creative nào trong kỳ này.</td>${cols.map(() => '<td></td>').join('')}</tr>`;
@@ -3270,7 +3305,7 @@ function openCreative(key) {
   openSheet(`<div class="grab"></div>
     <div class="row" style="gap:10px;align-items:flex-start">${g.thumb ? `<img class="thumb" style="width:60px;height:60px" src="${esc(g.thumb)}" alt="" onerror="this.remove()">` : `<div class="thumb ph" style="width:60px;height:60px;font-size:24px">${g.video ? '🎬' : '🖼️'}</div>`}
       <div class="grow"><div class="b" style="font-size:15px;line-height:1.35">${esc(g.name)}</div><div class="xs muted" style="margin-top:3px"><span class="vt ${g.verdict.c}">${g.verdict.t}</span> ${g.rank ? 'Hạng ' + g.rank + ' · ' : ''}${g.video ? 'Video' : 'Ảnh'} · ${g.ads.length} quảng cáo trong ${g.adsets.size} nhóm · ${esc(curLabel())}</div></div></div>
-    <div class="mgrid" style="margin-top:12px"><div class="m"><div class="l">Chi tiêu</div><div class="v num">${k(m.s)}</div></div><div class="m"><div class="l">Kết quả · CPR</div><div class="v num">${m.r} · ${m.r ? k(m.cpr) : '—'}</div></div><div class="m"><div class="l">CTR link · CPM</div><div class="v num">${pct(m.ctrL)} · ${k(m.cpm)}</div></div></div>
+    <div class="mgrid" style="margin-top:12px"><div class="m"><div class="l">Chi tiêu</div><div class="v num">${k(m.s)}</div></div><div class="m"><div class="l">${resultLabel()} · CPR</div><div class="v num">${m.r} · ${m.r ? k(m.cpr) : '—'}</div></div><div class="m"><div class="l">CTR link · CPM</div><div class="v num">${pct(m.ctrL)} · ${k(m.cpm)}</div></div></div>
     ${funnel}
     <div class="b sm" style="margin-top:14px">Các quảng cáo đang dùng creative này</div>
     <table class="w num" style="margin-top:6px"><tr><th>Quảng cáo</th><th>Chi</th><th>KQ</th><th>CPR</th></tr>${ads}</table>
@@ -3299,7 +3334,7 @@ async function loadBreakdown(ent, win, kind) {
   if (BD_CACHE[key]) return BD_CACHE[key];
   const tr = JSON.stringify({ since, until });
   const breakdowns = kind === 'place' ? 'publisher_platform,platform_position' : 'age,gender';
-  const rows = await gget(ent.id + '/insights', Object.assign({ time_range: tr, breakdowns, fields: 'spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,video_thruplay_watched_actions', limit: 500 }, attrParams()));
+  const rows = await gget(ent.id + '/insights', Object.assign({ time_range: tr, breakdowns, fields: 'spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions', limit: 500 }, attrParams()));
   const ev = S.events[ent.project] || 'complete_registration';
   const out = { age: {}, gender: {}, place: {} };
   (rows || []).forEach(it => {
@@ -3419,8 +3454,8 @@ async function ensureRange() {
           const acc = q.shift(); const ev = S.events[acc.project] || 'complete_registration';
           const base = { accId: acc.id, accName: acc.name, project: acc.project };
           const [as, ad] = await Promise.all([
-            gget(acc.id + '/insights', Object.assign({ level: 'adset', time_range: tr, fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions', limit: 500 }, attrParams())),
-            gget(acc.id + '/insights', Object.assign({ level: 'ad', time_range: tr, fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions', limit: 500 }, attrParams()))
+            gget(acc.id + '/insights', Object.assign({ level: 'adset', time_range: tr, fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values', limit: 500 }, attrParams())),
+            gget(acc.id + '/insights', Object.assign({ level: 'ad', time_range: tr, fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions', limit: 500 }, attrParams()))
           ]);
           (as || []).forEach(it => { const e = D.ins.adset[it.adset_id] || (D.ins.adset[it.adset_id] = Object.assign({}, base, { id: it.adset_id, name: it.adset_name, campaignId: it.campaign_id, campaignName: it.campaign_name, d: {} })); e.d[key] = addInto(e.d[key] || emptyM(), parseRow(it, evForCampaign(it.campaign_id, ev, D.campaigns))); });
           (ad || []).forEach(it => { const e = D.ins.ad[it.ad_id] || (D.ins.ad[it.ad_id] = Object.assign({}, base, { id: it.ad_id, name: it.ad_name, adsetId: it.adset_id, campaignId: it.campaign_id, campaignName: it.campaign_name, d: {} })); e.d[key] = addInto(e.d[key] || emptyM(), parseRow(it, evForCampaign(it.campaign_id, ev, D.campaigns))); });
@@ -3518,7 +3553,7 @@ function renderCharts(K) {
       const show = () => {
         let tip = box.querySelector('.tip'); if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; box.appendChild(tip); }
         const i = +el.dataset.tip; const x = data[i];
-        tip.innerHTML = `<b>${ddmm(x.d)}${i === data.length - 1 ? ' (hôm nay)' : ''}</b><br>Chi tiêu ${vnd(x.s)}<br>Kết quả ${x.r}<br>CPR ${x.r ? vnd(x.cpr) : '—'}`;
+        tip.innerHTML = `<b>${ddmm(x.d)}${i === data.length - 1 ? ' (hôm nay)' : ''}</b><br>Chi tiêu ${vnd(x.s)}<br>${resultLabel()} ${x.r}<br>CPR ${x.r ? vnd(x.cpr) : '—'}`;
         const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
         tip.style.left = Math.min(br.width - 70, Math.max(70, er.left - br.left + er.width / 2)) + 'px'; tip.style.top = (er.top - br.top - 6) + 'px';
       };
@@ -3674,7 +3709,7 @@ function toggleAutoRefresh() {
 function tableMatrix() {
   const rows = window._amRows || [];
   if (!D || !rows.length) return null;
-  const head = ['Cấp', 'Tên', 'Tài khoản', 'Thuộc', 'Trạng thái', 'Ngân sách ngày', 'Tiến độ hôm nay', 'Kết quả', 'CPR', 'Chi tiêu', 'Hiển thị', 'Click link', 'CTR link %', 'CPC', 'CPM', 'Click→KQ %'];
+  const head = ['Cấp', 'Tên', 'Tài khoản', 'Thuộc', 'Trạng thái', 'Ngân sách ngày', 'Tiến độ hôm nay', resultLabel(), 'CPR', 'Chi tiêu', 'Hiển thị', 'Click link', 'CTR link %', 'CPC', 'CPM', 'Click→KQ %'];
   const r2 = n => Math.round(n || 0), p2 = n => (n || 0).toFixed(2);
   const body = rows.map(r => [AM_LVL_NAME[r.lvl], r.name, r.acc || '', r.lvl !== 'campaign' ? (r.sub || '') : '', r.on ? 'Bật' : 'Tắt',
     r.bud.v > 0 ? r.bud.v : '', r.pace ? Math.round(r.pace.use * 100) + '% ' + r.pace.t : '',
@@ -3706,7 +3741,8 @@ function renderSettings() {
     const auto = D ? autoTarget(p) : 0;
     return `<div class="card" style="background:var(--card2);margin-top:10px"><b>${PROJ_NAME[p]}</b>
       <label class="fl">CPR mục tiêu (đ)</label><input class="field num" inputmode="numeric" data-target="${p}" value="${+S.targets[p] || ''}" placeholder="Để trống = tự động (${auto ? k(auto) : 'chưa đủ dữ liệu'})">
-      <label class="fl">Kết quả tính là</label><select class="field" data-event="${p}">${Object.entries(EVENTS).map(([key, v]) => `<option value="${key}" ${S.events[p] === key ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      ${isSales(p) ? `<label class="fl">ROAS mục tiêu / hoà vốn (x)</label><input class="field num" inputmode="decimal" data-roas="${p}" value="${+(S.roasTarget || {})[p] || ''}" placeholder="VD: 3 — dưới mức này là lỗ">` : ''}
+      <label class="fl">${resultLabel(p)} tính là</label><select class="field" data-event="${p}">${Object.entries(EVENTS).map(([key, v]) => `<option value="${key}" ${S.events[p] === key ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <label class="fl">📅 Ngân sách tháng (đ)</label><input class="field num" inputmode="numeric" data-planb="${p}" value="${planOf(p).b || ''}" placeholder="VD: 300000000 — để trống nếu chưa có">
       <label class="fl">📅 Số kết quả mục tiêu tháng</label><input class="field num" inputmode="numeric" data-planr="${p}" value="${planOf(p).r || ''}" placeholder="VD: 1500">
       <div class="hint">Đang dùng: ${t.v ? vnd(t.v) + (t.auto ? ' (TB 7 ngày qua)' : ' (bạn đặt)') : 'chưa có'}</div></div>`;
@@ -3742,6 +3778,8 @@ function renderSettings() {
 function saveSettings() {
   const old = JSON.stringify([S.events, S.attribution, S.excluded]);
   document.querySelectorAll('[data-target]').forEach(i => { S.targets[i.dataset.target] = parseInt(String(i.value).replace(/\D/g, '')) || 0; });
+  S.roasTarget = S.roasTarget || {};
+  document.querySelectorAll('[data-roas]').forEach(i => { S.roasTarget[i.dataset.roas] = parseFloat(String(i.value).replace(',', '.')) || 0; });
   document.querySelectorAll('[data-event]').forEach(i => { S.events[i.dataset.event] = i.value; });
   S.plan = S.plan || {};
   document.querySelectorAll('[data-planb]').forEach(i => { const p = i.dataset.planb; S.plan[p] = Object.assign({}, S.plan[p], { b: parseInt(String(i.value).replace(/\D/g, '')) || 0 }); });
@@ -3765,7 +3803,7 @@ function buildReport() {
   const by = t => act.filter(r => r.type === t);
   const line = r => `• ${r.ent.name} — ${k(r.t.s)}, ${r.t.r} KQ${r.t.r ? ', CPR ' + k(r.t.cpr) : ''}`;
   let s = `📊 BÁO CÁO ADS — ${PROJ_NAME[currentProject]}\n🗓 ${today ? 'Hôm nay ' + ddmm(D.days[0]) + ' (tới ' + hhmm(Date.now()) + ')' : 'Hôm qua ' + ddmm(D.days[1])}\n\n`;
-  s += `💰 Chi tiêu: ${vnd(m.s)}\n🎯 Kết quả: ${m.r}\n💵 CPR: ${m.r ? vnd(m.cpr) : '—'}${K ? ' (mục tiêu ' + vnd(K) + ')' : ''}\n🔗 CTR link: ${pct(m.ctrL)} · CPM ${k(m.cpm)} · Click→KQ ${pct(m.cr)}\n`;
+  s += `💰 Chi tiêu: ${vnd(m.s)}\n🎯 ${resultLabel()}: ${m.r}\n${isSales() ? '💎 Doanh thu: ' + vnd(m.rv) + '\n📈 ROAS: ' + (m.s && m.rv ? m.roas.toFixed(2) + 'x' : '—') + (m.r && m.rv ? ' · AOV ' + vnd(m.aov) : '') + '\n' : ''}💵 ${isSales() ? 'CPA' : 'CPR'}: ${m.r ? vnd(m.cpr) : '—'}${K ? ' (mục tiêu ' + vnd(K) + ')' : ''}\n🔗 CTR link: ${pct(m.ctrL)} · CPM ${k(m.cpm)} · Click→KQ ${pct(m.cr)}\n`;
   const pc = currentProject !== 'ALL' ? planCalc(currentProject) : null;
   if (pc && !pc.loading && !pc.err) s += `\n📅 Tháng ${pc.M.mo} (ngày ${pc.M.dom}/${pc.M.dim}): tiêu ${k(pc.mtd.s)}${pc.P.b ? '/' + k(pc.P.b) : ''} · ${nf.format(Math.round(pc.mtd.r))}${pc.P.r ? '/' + nf.format(pc.P.r) : ''} KQ\n📈 Dự báo cuối tháng: ${k(pc.fS)} · ${nf.format(Math.round(pc.fR))} KQ${pc.allowCpr ? ' · CPR tối đa còn lại ' + k(pc.allowCpr) : ''}\n`;
   const done = LS.get('ao_log', []).filter(x => !x.undone && x.ts > Date.now() - 24 * 3600e3 && !x.demo === !demoMode);
