@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Ads Optimizer — GD, AI &amp; TT</title>
+<title>Ads Optimizer — GD, AI, TT &amp; SL</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -338,7 +338,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
       </div>
     </div>
     <div id="projSeg" class="seg proj" style="margin-top:10px">
-      <button data-proj="GD" class="on">GD</button><button data-proj="AI">AI</button><button data-proj="TT">TT</button><button data-proj="ALL">Tất cả</button>
+      <button data-proj="GD" class="on">GD</button><button data-proj="AI">AI</button><button data-proj="TT">TT</button><button data-proj="SL">SL</button><button data-proj="ALL">Tất cả</button>
     </div>
   </div>
 </header>
@@ -685,7 +685,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
 
 <script>
 // =====================================================================
-//  ADS OPTIMIZER — Meta Ads cho dự án GD / AI / TT
+//  ADS OPTIMIZER — Meta Ads cho dự án GD / AI / TT / SL
 //  Telegram Mini App · 1 file · gọi trực tiếp Meta Graph API
 // =====================================================================
 if (window.Telegram && window.Telegram.WebApp) { try { Telegram.WebApp.ready(); Telegram.WebApp.expand(); } catch (e) {} }
@@ -704,8 +704,8 @@ const LS = {
 
 // ---------- cài đặt ----------
 const DEFAULT_SETTINGS = {
-  targets: { GD: 130000, AI: 0, TT: 0 },       // CPR mục tiêu (GD = 130k), 0 = tự động theo TB 7 ngày
-  events: { GD: 'complete_registration', AI: 'complete_registration', TT: 'complete_registration' },
+  targets: { GD: 130000, AI: 0, TT: 0, SL: 0 },       // CPR mục tiêu (GD = 130k), 0 = tự động theo TB 7 ngày
+  events: { GD: 'complete_registration', AI: 'complete_registration', TT: 'complete_registration', SL: 'purchase' },
   attribution: 'default',                      // default = giống Ads Manager | 1d_click | 7d_click
   killX: 2,        // tắt khi tiêu >= killX × CPR mục tiêu mà 0 kết quả
   cutX: 1.3,       // giảm khi CPR > cutX × mục tiêu
@@ -722,7 +722,7 @@ function loadSettings() {
   return Object.assign({}, DEFAULT_SETTINGS, s, {
     targets: Object.assign({}, DEFAULT_SETTINGS.targets, s.targets || {}),
     events: Object.assign({}, DEFAULT_SETTINGS.events, s.events || {}),
-    plan: Object.assign({ GD: {}, AI: {}, TT: {} }, s.plan || {})
+    plan: Object.assign({ GD: {}, AI: {}, TT: {}, SL: {} }, s.plan || {})
   });
 }
 let S = loadSettings();
@@ -752,7 +752,7 @@ function evForCampaign(campaignId, projEv, campStore) {
   if (c && c.objective) return OBJECTIVE_EVENT[c.objective] || projEv;
   return projEv;
 }
-const PROJ_NAME = { GD: 'Dự án GD', AI: 'Dự án AI', TT: 'Dự án TT', ALL: 'Tất cả dự án' };
+const PROJ_NAME = { GD: 'Dự án GD', AI: 'Dự án AI', TT: 'Dự án TT', SL: 'Dự án SL', ALL: 'Tất cả dự án' };
 
 // ---------- trạng thái ----------
 var currentProject = LS.get('ao_project', 'GD');   // dùng chung với Power BI
@@ -795,7 +795,7 @@ async function loadExtDaily() {
   extReset(); if (!D || EXT.dailyState) return;
   EXT.dailyState = 'loading'; const stamp = EXT.stamp;
   const [a, b] = extRange(); const tr = JSON.stringify({ since: a, until: b });
-  const out = { GD: {}, AI: {}, TT: {} };
+  const out = { GD: {}, AI: {}, TT: {}, SL: {} };
   try {
     const errs = await eachAccount(async acc => {
       const ev = S.events[acc.project] || 'complete_registration';
@@ -813,7 +813,7 @@ async function loadExtHourly() {
   EXT.hourlyState = 'loading'; const stamp = EXT.stamp;
   const t = vnDay(0); const tr = JSON.stringify({ since: addDays(t, -14), until: addDays(t, -1) });
   const mk = () => Array.from({ length: 24 }, () => emptyM());
-  const out = { GD: mk(), AI: mk(), TT: mk() }; const tz = new Set();
+  const out = { GD: mk(), AI: mk(), TT: mk(), SL: mk() }; const tz = new Set();
   try {
     const errs = await eachAccount(async acc => {
       if (acc.timezone_name && !GMT7.includes(acc.timezone_name)) tz.add(acc.name + ' (' + acc.timezone_name + ')');
@@ -1458,7 +1458,7 @@ function renderPlan() {
   const box = $('planBox'); if (!box) return;
   if (!D) { box.innerHTML = ''; return; }
   extReset();
-  const projs = currentProject === 'ALL' ? ['GD', 'AI', 'TT'] : [currentProject];
+  const projs = currentProject === 'ALL' ? ['GD', 'AI', 'TT', 'SL'] : [currentProject];
   const withPlan = projs.filter(p => { const P = planOf(p); return P.b || P.r; });
   if (!withPlan.length) {
     box.innerHTML = `<button class="card row" data-act="goPlan" style="width:100%;margin-top:12px;padding:10px 12px;gap:10px;text-align:left"><span style="font-size:18px">📅</span><span class="sm grow"><b>Đặt kế hoạch tháng</b><br><span class="xs muted">Nhập ngân sách & số kết quả mục tiêu tháng để app dự báo cuối tháng có đạt không</span></span><span class="muted">›</span></button>`;
@@ -1506,7 +1506,7 @@ const HW = { view: 'hour', met: 'cpr' };
 const WD_LBL = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 function openHW() { openSheet('<div class="grab"></div><div id="hwBox"></div>'); extReset(); drawHW(); loadExtHourly(); loadExtDaily(); }
 function hwSeries() {
-  const projs = currentProject === 'ALL' ? ['GD', 'AI', 'TT'] : [currentProject];
+  const projs = currentProject === 'ALL' ? ['GD', 'AI', 'TT', 'SL'] : [currentProject];
   if (HW.view === 'hour') {
     if (EXT.hourlyState !== 'ok') return null;
     return { rows: Array.from({ length: 24 }, (_, h) => { const m = emptyM(); projs.forEach(p => addInto(m, EXT.hourly[p][h])); return { lbl: String(h).padStart(2, '0') + 'h', m: fin(m) }; }),
@@ -1668,6 +1668,7 @@ function projectOf(name) {
   if (!name) return null;
   if (excludedList().some(ex => name.includes(ex))) return null;
   if (name.includes('GD') || name.includes('Growdemy')) return 'GD';
+  if (name.includes('Seleen') || name.includes('SL_')) return 'SL';
   if (name.includes('TT')) return 'TT';
   if (name.includes('AI')) return 'AI';
   return null;
@@ -1845,7 +1846,7 @@ async function fetchAll() {
   try {
     const accs = await gget('me/adaccounts', { fields: 'id,name,account_status,currency,timezone_name', limit: 200 });
     const target = accs.map(a => Object.assign({}, a, { project: projectOf(a.name) })).filter(a => a.project && (a.account_status == null || a.account_status === 1 || a.account_status === 3 || a.account_status === 9));
-    if (!target.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT.');
+    if (!target.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT / Seleen.');
     const days = [...Array(15).keys()].map(vnDay); // hôm nay + 14 ngày để so sánh 7N với 7N trước
     const prev = D && D.days && D.days[0] === days[0] && !!D.demo === !!demoMode ? D : null;
     const store = { override: {}, fetchedAt: Date.now(), days, demo: demoMode, accounts: [], adsets: {}, campaigns: {}, ins: { adset: {}, ad: prev ? prev.ins.ad : {} }, ads: prev ? prev.ads : {}, f7: prev ? prev.f7 : { adset: {}, ad: {} }, errors: [], adsReady: false };
@@ -1931,7 +1932,7 @@ function scopeTarget() {
   if (currentProject !== 'ALL') return targetFor(currentProject);
   // TB có trọng số theo chi tiêu 7 ngày
   let s = 0, w = 0;
-  ['GD', 'AI', 'TT'].forEach(p => { const m = projAgg(p, D.days.slice(1, 8)); const t = targetFor(p).v; if (t > 0 && m.s > 0) { s += t * m.s; w += m.s; } });
+  ['GD', 'AI', 'TT', 'SL'].forEach(p => { const m = projAgg(p, D.days.slice(1, 8)); const t = targetFor(p).v; if (t > 0 && m.s > 0) { s += t * m.s; w += m.s; } });
   return { v: w > 0 ? s / w : 0, auto: true };
 }
 function scopeBudget() {
@@ -1976,7 +1977,7 @@ function runEngine() {
 
   // mốc so sánh theo dự án
   const base = {};
-  ['GD', 'AI', 'TT'].forEach(p => {
+  ['GD', 'AI', 'TT', 'SL'].forEach(p => {
     const cpms = [], ctrs = []; let r = 0, lc = 0;
     Object.values(D.adsets).forEach(a => {
       if (a.project !== p) return;
@@ -3719,7 +3720,7 @@ function renderSettings() {
       <div class="hint">Nên dùng <b>System User token</b> (Business Settings → System users) với quyền ads_read + ads_management để token không hết hạn sau 60 ngày.</div></div>
 
     <div class="h2">🎯 Mục tiêu theo dự án</div>
-    ${['GD', 'AI', 'TT'].map(projRow).join('')}
+    ${['GD', 'AI', 'TT', 'SL'].map(projRow).join('')}
     <label class="fl">Cửa sổ ghi nhận kết quả</label>
     <select class="field" id="attrSel"><option value="default" ${S.attribution === 'default' ? 'selected' : ''}>Theo cài đặt nhóm (khớp Ads Manager)</option><option value="1d_click" ${S.attribution === '1d_click' ? 'selected' : ''}>1 ngày sau click (chặt hơn)</option><option value="7d_click" ${S.attribution === '7d_click' ? 'selected' : ''}>7 ngày sau click</option></select>
 
@@ -3922,7 +3923,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet()
 const DEMO = (() => {
   function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   function rnd(seed) { let x = hash(seed) || 1; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return ((x >>> 0) % 10000) / 10000; }
-  const KP = { GD: 190000, AI: 350000, TT: 250000 };
+  const KP = { GD: 190000, AI: 350000, TT: 250000, SL: 200000 };
   const ACCS = [
     { id: 'act_1247029833875696', name: 'GD_New_TKQC_02', p: 'GD' },
     { id: 'act_1198535685493604', name: 'GD_New_TKQC_04', p: 'GD' },
@@ -4128,6 +4129,8 @@ if (document.readyState === 'loading') {
         return POWERBI_DATA.summary_ai || [];
       } else if (currentProject === 'TT') {
         return POWERBI_DATA.summary_tt || [];
+      } else if (currentProject === 'SL') {
+        return POWERBI_DATA.summary_sl || [];
       } else {
         return POWERBI_DATA.summary_all || [];
       }
@@ -4139,6 +4142,8 @@ if (document.readyState === 'loading') {
         return POWERBI_DATA.campaigns.filter(c => c.project === 'AI' || (c.bu && c.bu.includes('AI Class')));
       } else if (currentProject === 'TT') {
         return POWERBI_DATA.campaigns.filter(c => c.project === 'TT' || (c.bu && c.bu.includes('Tutor')));
+      } else if (currentProject === 'SL') {
+        return POWERBI_DATA.campaigns.filter(c => c.project === 'SL');
       } else {
         return POWERBI_DATA.campaigns;
       }
@@ -4575,7 +4580,7 @@ if (document.readyState === 'loading') {
       filtered.sort((a, b) => (b.rev || 0) - (a.rev || 0));
 
       if (countLabel) {
-        const projName = currentProject === 'AI' ? 'Dự Án AI' : (currentProject === 'TT' ? 'Dự Án TT' : 'Cả 2 Dự Án');
+        const projName = PROJ_NAME[currentProject] || 'Tất cả Dự Án';
         countLabel.innerText = 'Tìm thấy ' + filtered.length + ' chiến dịch ' + projName + ' phù hợp trong kỳ';
       }
 
