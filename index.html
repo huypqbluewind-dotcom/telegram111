@@ -49,6 +49,10 @@ input,select,textarea{font:inherit;color:var(--foreground)}
 .seg button{padding:7px 4px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--muted-foreground);white-space:nowrap}
 .seg button.on{background:var(--card2);color:var(--foreground);box-shadow:0 1px 2px rgba(0,0,0,.4)}
 .seg.proj button.on{background:var(--blue-strong);color:#fff}
+.accseg{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:none}
+.accseg::-webkit-scrollbar{display:none}
+.accseg button{flex:0 0 auto;max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 12px;border-radius:999px;border:1px solid var(--border);background:var(--card2);color:var(--muted-foreground);font-size:12px;font-weight:600}
+.accseg button.on{background:var(--blue-strong);border-color:var(--blue-strong);color:#fff}
 
 /* cards */
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:14px}
@@ -340,6 +344,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
     <div id="projSeg" class="seg proj" style="margin-top:10px">
       <button data-proj="GD" class="on">GD</button><button data-proj="AI">AI</button><button data-proj="TT">TT</button><button data-proj="SL">SL</button><button data-proj="ALL">Tất cả</button>
     </div>
+    <div id="accSeg" class="accseg hidden"></div>
   </div>
 </header>
 
@@ -850,7 +855,7 @@ function fatigueList() {
   const groups = {};
   Object.keys(D.ins.ad).forEach(id => {
     const ins = D.ins.ad[id], live = D.ads[id];
-    if (!live || !live.active || !adOn(id) || !inScope(ins.project)) return;
+    if (!live || !live.active || !adOn(id) || !inScope(ins.project, ins.accId)) return;
     if (live.adsetId && D.adsets[live.adsetId] && D.adsets[live.adsetId].active === false) return;
     const key = creativeKey(id);
     const g = groups[key] || (groups[key] = { key, ids: [], adsets: new Set(), accs: new Set(), rc: emptyM(), bl: emptyM(), sp: SP.map(() => emptyM()), freq: 0, thumb: '', name: '', top: id, topS: -1, project: ins.project, video: false });
@@ -937,7 +942,7 @@ function detectAnomalies() {
 
   // Phát hiện bất thường cho từng adset đang chạy
   Object.values(D.adsets).forEach(as => {
-    if (!as.active || !inScope(as.project)) return;
+    if (!as.active || !inScope(as.project, as.accId)) return;
     const e = D.ins.adset[as.id];
     const cur = agg(e, T);
     const avg = agg(e, L7);
@@ -1172,7 +1177,7 @@ function aggByAccount() {
 
   const map = {};
   Object.values(D.adsets).forEach(as => {
-    if (!as.active || !inScope(as.project)) return;
+    if (!as.active || !inScope(as.project, as.accId)) return;
     const key = as.accId;
     if (!map[key]) map[key] = { id: key, name: as.accName, project: as.project, tM: emptyM(), ydM: emptyM(), totalBudget: 0, adsetCount: 0 };
     const e = D.ins.adset[as.id];
@@ -1685,7 +1690,41 @@ function projectOf(name) {
   if (name.includes('AI')) return 'AI';
   return null;
 }
-function inScope(p) { return currentProject === 'ALL' || p === currentProject; }
+// ---------- LỌC THEO TÀI KHOẢN QUẢNG CÁO TRONG DỰ ÁN ----------
+let accSel = LS.get('ao_accsel', {}) || {};          // { GD: ['act_1', ...], SL: [] } — rỗng = hiện tất cả tài khoản
+function accSelList() { const l = accSel[currentProject]; return Array.isArray(l) ? l : []; }
+function accOk(accId, proj) {
+  proj = proj || currentProject;
+  if (currentProject === 'ALL' || proj !== currentProject) return true;
+  const l = accSelList();
+  return !l.length || accId === undefined || l.indexOf(accId) >= 0;
+}
+function inScope(p, accId) { return (currentProject === 'ALL' || p === currentProject) && accOk(accId, p); }
+function renderAccChips() {
+  const box = $('accSeg'); if (!box) return;
+  const list = D && currentProject !== 'ALL' ? D.accounts.filter(a => a.project === currentProject) : [];
+  if (D && currentProject !== 'ALL') {   // dọn lựa chọn cũ không còn tồn tại
+    const ids = new Set(list.map(a => a.id));
+    let cur = accSelList().filter(id => ids.has(id));
+    if (cur.length >= list.length) cur = [];
+    if (cur.length !== accSelList().length) { accSel[currentProject] = cur; LS.set('ao_accsel', accSel); }
+  }
+  if (list.length < 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const sel = new Set(accSelList());
+  box.innerHTML = `<button data-accsel="" class="${sel.size ? '' : 'on'}">Tất cả TK (${list.length})</button>`
+    + list.map(a => `<button data-accsel="${esc(a.id)}" class="${sel.has(a.id) ? 'on' : ''}" title="${esc(a.name)}">${esc(a.name)}</button>`).join('');
+  box.classList.remove('hidden');
+}
+function toggleAcc(id) {
+  let cur = accSelList().slice();
+  if (!id) cur = [];
+  else { const i = cur.indexOf(id); if (i >= 0) cur.splice(i, 1); else cur.push(id); }
+  const all = D ? D.accounts.filter(a => a.project === currentProject).length : 0;
+  if (all && cur.length >= all) cur = [];
+  accSel[currentProject] = cur; LS.set('ao_accsel', accSel);
+  selected.clear(); amSel.campaign.clear(); amSel.adset.clear(); amSel.ad.clear();
+  renderAll();
+}
 
 // =====================================================================
 //  LỚP DỮ LIỆU
@@ -1926,7 +1965,7 @@ function prevScale(w) { return w === 'today' ? expectedFrac() : 1; }
 const PREV_LABEL = { today: 'hôm qua cùng giờ', yesterday: 'hôm kia', last3: '3 ngày trước đó', last7: '7 ngày trước đó' };
 function hasPrev(w) { return prevDates(w).every(x => !!x); }
 function aggPrev(entry, w) { const m = emptyM(); if (entry && entry.d) prevDates(w).forEach(d => d && addInto(m, entry.d[d])); return fin(scaleM(m, prevScale(w))); }
-function projAggPrev(proj, w) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if (proj === 'ALL' || e.project === proj) prevDates(w).forEach(d => d && addInto(m, e.d[d])); }); return fin(scaleM(m, prevScale(w))); }
+function projAggPrev(proj, w) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && accOk(e.accId, proj)) prevDates(w).forEach(d => d && addInto(m, e.d[d])); }); return fin(scaleM(m, prevScale(w))); }
 // kind: 'up' = tăng là tốt, 'down' = giảm là tốt, 'n' = trung tính
 function dlt(cur, prev, kind) {
   if (!prev || !isFinite(prev) || !isFinite(cur) || (!cur && !prev)) return '';
@@ -1936,13 +1975,13 @@ function dlt(cur, prev, kind) {
   return `<div class="dt ${cls}">${Math.abs(ch) < 0.5 ? '＝' : ch > 0 ? '▲' : '▼'} ${Math.abs(ch) >= 999 ? '>999' : Math.abs(ch).toFixed(0)}%</div>`;
 }
 
-function projAgg(proj, dates) {
+function projAgg(proj, dates, raw) {
   const m = emptyM();
-  Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if (proj === 'ALL' || e.project === proj) dates.forEach(d => addInto(m, e.d[d])); });
+  Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && (raw || accOk(e.accId, proj))) dates.forEach(d => addInto(m, e.d[d])); });
   return fin(m);
 }
 function autoTarget(proj) {
-  const m = projAgg(proj, D.days.slice(1, 8));
+  const m = projAgg(proj, D.days.slice(1, 8), true);   // mục tiêu tự động tính theo cả dự án, không theo bộ lọc tài khoản
   return m.r >= 3 ? m.cpr : 0;
 }
 function targetFor(proj) {
@@ -1960,7 +1999,7 @@ function scopeTarget() {
 function scopeBudget() {
   let b = 0; const seen = new Set();
   Object.values(D.adsets).forEach(a => {
-    if (!a.active || !inScope(a.project)) return;
+    if (!a.active || !inScope(a.project, a.accId)) return;
     if (a.daily_budget > 0) b += a.daily_budget;
     else if (a.camp && a.camp.daily_budget > 0 && !seen.has(a.camp.id)) { seen.add(a.camp.id); b += a.camp.daily_budget; }
   });
@@ -2020,7 +2059,7 @@ function runEngine() {
   // mặt bằng 3 ngày theo TÀI KHOẢN quảng cáo (dùng để so sánh content mới)
   const accBase = {};
   Object.values(D.adsets).forEach(a => {
-    if (!inScope(a.project)) return;
+    if (!inScope(a.project, a.accId)) return;
     const acc = a.accId; if (!acc) return;
     const rv = agg(D.ins.adset[a.id], R);
     if (!accBase[acc]) accBase[acc] = { cpms: [], ctrs: [], cpcs: [] };
@@ -2038,7 +2077,7 @@ function runEngine() {
   // Baseline ngày T theo tài khoản (dùng so sánh trong rec card)
   const accBaseT = {};
   Object.values(D.adsets).forEach(a => {
-    if (!inScope(a.project)) return;
+    if (!inScope(a.project, a.accId)) return;
     const acc = a.accId; if (!acc) return;
     const tv = agg(D.ins.adset[a.id], T);
     if (!accBaseT[acc]) accBaseT[acc] = { cpms: [], ctrs: [], cpcs: [], crs: [] };
@@ -2062,7 +2101,7 @@ function runEngine() {
   const COOLDOWN_MS = 48 * 3600 * 1000;
 
   Object.values(D.adsets).forEach(as => {
-    if (!as.active || !inScope(as.project)) return;
+    if (!as.active || !inScope(as.project, as.accId)) return;
     const K = targetFor(as.project).v;
     const e = D.ins.adset[as.id];
     const t = agg(e, T), r = agg(e, R), l = agg(e, L);
@@ -2374,7 +2413,7 @@ function runEngine() {
 
   // ---- cấp quảng cáo: loại mẫu kém trong nhóm đang chạy ----
   const byAdset = {};
-  Object.values(D.ads).forEach(ad => { if (ad.active && D.adsets[ad.adsetId] && D.adsets[ad.adsetId].active && inScope(ad.project)) (byAdset[ad.adsetId] = byAdset[ad.adsetId] || []).push(ad); });
+  Object.values(D.ads).forEach(ad => { if (ad.active && D.adsets[ad.adsetId] && D.adsets[ad.adsetId].active && inScope(ad.project, ad.accId)) (byAdset[ad.adsetId] = byAdset[ad.adsetId] || []).push(ad); });
   Object.entries(byAdset).forEach(([asid, list]) => {
     if (killAdsets.has(asid) || list.length < 2) return;
     const K = targetFor(list[0].project).v; if (!K) return;
@@ -2416,7 +2455,7 @@ function runEngine() {
 
   // ---- Theo dõi CONTENT MỚI (check kỹ 1.5 ngày đầu) ----
   Object.values(D.ads).forEach(ad => {
-    if (!ad.active || !inScope(ad.project)) return;
+    if (!ad.active || !inScope(ad.project, ad.accId)) return;
     const as = D.adsets[ad.adsetId];
     if (!as || !as.active) return;
     const K = targetFor(ad.project).v; if (!K) return;
@@ -2507,15 +2546,39 @@ function actionLabel(a) {
   const obj = a.type === 'campaign' ? 'chiến dịch' : a.type === 'ad' ? 'quảng cáo' : 'nhóm';
   if (a.kind === 'pause') return '⏸ Tắt ' + obj;
   if (a.kind === 'activate') return '▶ Bật ' + obj;
+  if (a.kind === 'duplicate') return '⧉ Nhân bản nhóm';
   return (a.to > a.from ? '↑ Tăng ' : '↓ Giảm ') + Math.abs(Math.round((a.to / a.from - 1) * 100)) + '% → ' + k(a.to);
 }
 function actionDesc(a) {
   if (a.kind === 'pause') return 'Tắt (PAUSED)';
   if (a.kind === 'activate') return 'Bật lại (ACTIVE)';
+  if (a.kind === 'duplicate') { const o = a.opts || {}; return 'Nhân bản · ' + (DUP_ST[o.status] || 'Tạm dừng') + (o.budget ? ' · NS ' + vnd(o.budget) : ''); }
   return 'Ngân sách ngày ' + vnd(a.from) + ' → ' + vnd(a.to);
 }
 
+// Nhân bản nhóm QC: POST /{adset_id}/copies  (deep_copy = sao chép cả quảng cáo bên trong)
+async function copyAdset(a) {
+  const o = a.opts || {};
+  if (demoMode) { await sleep(400); return { ok: true, newId: 'demo_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) }; }
+  const body = new URLSearchParams({ access_token: getToken(), deep_copy: o.deep === false ? 'false' : 'true', status_option: o.status || 'PAUSED', rename_options: JSON.stringify({ rename_suffix: o.suffix || ' - Bản sao' }) });
+  if (o.campaignId) body.set('campaign_id', o.campaignId);
+  try {
+    const res = await fetch(GRAPH + a.id + '/copies', { method: 'POST', body });
+    const j = await res.json().catch(() => ({}));
+    if (j.error) return { ok: false, msg: j.error.error_user_msg || j.error.message || 'Meta từ chối nhân bản' };
+    const nid = j.copied_adset_id || ((j.ad_object_ids || []).find(x => x.ad_object_type === 'ad_set') || {}).copied_id || '';
+    if (!nid) return { ok: false, msg: 'Meta không trả về ID nhóm mới' };
+    if (o.budget > 0) {
+      const b2 = new URLSearchParams({ access_token: getToken(), daily_budget: String(Math.round(o.budget)) });
+      const r2 = await fetch(GRAPH + nid, { method: 'POST', body: b2 });
+      const j2 = await r2.json().catch(() => ({}));
+      if (!(j2.success || j2.id)) return { ok: true, newId: nid, warn: 'Đã nhân bản nhưng chưa đặt được ngân sách mới' + (j2.error ? ' (' + (j2.error.error_user_msg || j2.error.message) + ')' : '') };
+    }
+    return { ok: true, newId: nid };
+  } catch (e) { return { ok: false, msg: 'Lỗi mạng: ' + e.message }; }
+}
 async function postMeta(a) {
+  if (a.kind === 'duplicate') return copyAdset(a);
   if (demoMode) { await sleep(250); return { ok: true }; }
   const body = new URLSearchParams({ access_token: getToken() });
   if (a.kind === 'pause') body.set('status', 'PAUSED');
@@ -2550,15 +2613,17 @@ function snapshotOf(a) {
 }
 async function runActions(items) {
   // items: [{action, reason, recKey, acc}]
-  let ok = 0; const fails = [];
+  let ok = 0; const fails = [], warns = [];
   const log = LS.get('ao_log', []);
+  if (items.some(it => it.action.kind === 'duplicate')) toast('⧉ Đang nhân bản trên Meta…', 'info', 60000);
   for (const it of items) {
     const a = it.action;
     const res = await postMeta(a);
     if (res.ok) {
       ok++;
+      if (res.warn) warns.push((a.name || a.id) + ': ' + res.warn);
       applyLocal(a);
-      const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), kind: a.kind, eid: a.id, type: a.type, name: a.name, acc: it.acc || '', from: a.from || 0, to: a.to || 0, reason: it.reason || '', snap: snapshotOf(a), demo: demoMode, undone: false };
+      const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), kind: a.kind, eid: a.id, type: a.type, name: a.name, acc: it.acc || '', from: a.from || 0, to: a.to || 0, reason: it.reason || '', snap: snapshotOf(a), newId: res.newId || '', demo: demoMode, undone: false };
       log.unshift(entry);
       if (it.recKey) doneMap[it.recKey] = { id: entry.id, label: actionLabel(a), ts: entry.ts };
       // Feature 1: Cooldown — ghi nhận thời điểm thay đổi ngân sách để ẩn rec 48h sau
@@ -2580,7 +2645,9 @@ async function runActions(items) {
   }
   LS.set('ao_log', log.slice(0, 300));
   if (fails.length) toast('Lỗi ' + fails.length + ' lệnh — ' + fails[0], 'err', 6000);
+  else if (warns.length) toast('⚠ ' + warns[0], 'err', 8000);
   else toast('✓ Đã thực hiện ' + ok + ' lệnh trên Meta' + (demoMode ? ' (chế độ thử)' : ''), 'ok');
+  if (!demoMode && ok && items.some(it => it.action.kind === 'duplicate')) setTimeout(() => { if (!isFetching) fetchAll(); }, 1500);   // tải lại để thấy nhóm mới
   selected.clear();
   renderAll();
 }
@@ -2599,7 +2666,9 @@ function confirmActions(items) {
 async function undoLog(id) {
   const log = LS.get('ao_log', []);
   const e = log.find(x => x.id === id); if (!e || e.undone) return;
-  const a = e.kind === 'pause' ? { kind: 'activate', id: e.eid, type: e.type, name: e.name }
+  if (e.kind === 'duplicate' && !e.newId) { toast('Không có ID bản sao để hoàn tác', 'err'); return; }
+  const a = e.kind === 'duplicate' ? { kind: 'pause', id: e.newId, type: 'adset', name: e.name }
+    : e.kind === 'pause' ? { kind: 'activate', id: e.eid, type: e.type, name: e.name }
     : e.kind === 'activate' ? { kind: 'pause', id: e.eid, type: e.type, name: e.name }
     : { kind: 'budget', id: e.eid, type: e.type, name: e.name, from: e.to, to: e.from };
   const res = e.demo && !demoMode ? { ok: true } : await postMeta(a);
@@ -2623,7 +2692,7 @@ function setStatus(kind, extra) {
   const m = map[kind] || map.cache;
   el.className = m[0]; el.innerHTML = '<span class="dot"></span>' + esc(m[1]);
   const up = $('updated');
-  if (up) up.textContent = D ? ('Cập nhật ' + dateTimeVN(D.fetchedAt) + ' · ' + D.accounts.filter(a => inScope(a.project)).length + ' tài khoản') : 'Chưa có dữ liệu';
+  if (up) up.textContent = D ? ('Cập nhật ' + dateTimeVN(D.fetchedAt) + ' · ' + D.accounts.filter(a => inScope(a.project, a.id)).length + ' tài khoản') : 'Chưa có dữ liệu';
 }
 
 function toast(msg, kind = 'info', ms = 2800) {
@@ -2637,6 +2706,7 @@ function renderAll() {
   if (!focusDay) focusDay = vnNow().getUTCHours() < 10 ? 'yesterday' : 'today';
   document.querySelectorAll('#focusSeg button').forEach(b => b.classList.toggle('on', b.dataset.focus === focusDay));
   document.querySelectorAll('#projSeg button').forEach(b => b.classList.toggle('on', b.dataset.proj === currentProject));
+  renderAccChips();
   renderBanner();
   if (D) runEngine(); else { RECS = []; OKS = []; }
   setStatus(isFetching ? 'loading' : lastError ? 'err' : D ? (D.demo ? 'demo' : (Date.now() - D.fetchedAt > 5 * 60e3 ? 'cache' : 'live')) : 'cache');
@@ -2809,8 +2879,7 @@ function recCard(r) {
       ${(() => {
         // Chi tiết lead từng ngày
         if (!D || !D.days || e.level === 'ad') return '';
-        const today2 = focusDay === 'today';
-        const dayIdxs = today2 ? [0, 1, 2, 3] : [1, 2, 3, 4];
+        const dayIdxs = [0, 1, 2, 3];   // luôn: Hôm nay · hôm qua · 2 ngày trước · 3 ngày trước
         const dayData = dayIdxs.map(i => {
           if (!D.days[i]) return null;
           const d = D.days[i];
@@ -2828,7 +2897,7 @@ function recCard(r) {
         }).filter(Boolean);
         if (!dayData.length) return '';
         return '<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap">' + dayData.map(x => {
-          const lbl = x.d === D.days[0] ? 'H.nay' : ddmm(x.d);
+          const lbl = x.d === D.days[0] ? 'Hôm nay' : ddmm(x.d);
           const cls = !r.K || !x.m.r ? 'faint' : x.m.cpr <= r.K ? 'good' : 'bad';
           return `<div style="flex:1;min-width:60px;padding:5px 6px;background:var(--bg);border-radius:6px;text-align:center"><div class="xs muted">${lbl}</div><div class="sm num b">${x.m.r} <span class="xs">KQ</span></div><div class="xs num ${cls}">${x.m.s > 0 ? k(x.m.s) : '—'}${x.m.r ? ' · ' + k(x.m.cpr) : ''}</div></div>`;
         }).join('') + '</div>';
@@ -2849,6 +2918,7 @@ function renderBulk() {
       <button class="btn" style="background:#fff;color:#be123c;border-color:#fff" data-act="amOff">Tắt</button>
       <button class="btn" style="background:#fff;color:#047857;border-color:#fff" data-act="amOn">Bật</button>
       ${hasBud ? '<button class="btn" style="background:#fff;color:#1d4ed8;border-color:#fff" data-act="amBudget">💰 Ngân sách</button>' : ''}
+      ${amLvl === 'adset' ? '<button class="btn" style="background:#fff;color:#7c3aed;border-color:#fff" data-act="amDup">⧉ Nhân bản</button>' : ''}
       <button class="btn ghost" style="color:#fff;border-color:rgba(255,255,255,.4);padding:9px 10px" data-act="amClear">✕</button>`;
     bar.classList.remove('hidden'); return;
   }
@@ -2929,7 +2999,7 @@ function amRows(lvl) {
   const dates = curKeys();
   const rows = [];
   const push = (id, meta, m, extra) => {
-    if (!meta || !inScope(meta.project)) return;
+    if (!meta || !inScope(meta.project, meta.accId)) return;
     fin(m); if (extra && extra.pm) fin(extra.pm);
     const on = lvl === 'ad' ? adOn(id) : isOn(lvl, id);
     const bud = budgetInfo(lvl, id);
@@ -2938,9 +3008,9 @@ function amRows(lvl) {
   if (lvl === 'campaign') {
     const map = {};
     const pdates = prevKeys(), psc = prevF();
-    Object.values(D.campaigns).forEach(c => { if (inScope(c.project)) map[c.id] = { meta: Object.assign({}, c), m: emptyM(), pm: emptyM() }; });
+    Object.values(D.campaigns).forEach(c => { if (inScope(c.project, c.accId)) map[c.id] = { meta: Object.assign({}, c), m: emptyM(), pm: emptyM() }; });
     Object.values(D.ins.adset).forEach(e => {
-      if (!e.campaignId || !inScope(e.project)) return;
+      if (!e.campaignId || !inScope(e.project, e.accId)) return;
       const x = map[e.campaignId] || (map[e.campaignId] = { meta: { id: e.campaignId, name: e.campaignName, accName: e.accName, accId: e.accId, project: e.project }, m: emptyM(), pm: emptyM() });
       if (!x.meta.name) x.meta.name = e.campaignName;
       dates.forEach(d => addInto(x.m, e.d[d]));
@@ -3092,7 +3162,7 @@ function renderAmTable() {
     h += `<tr class="${sel.has(r.id) ? 'sel' : ''}"><td class="nm"><div class="amname">
       <input type="checkbox" class="chk" data-amsel="${r.id}" ${sel.has(r.id) ? 'checked' : ''} aria-label="Chọn" style="width:17px;height:17px;margin-top:1px">
       <button class="sw ${r.on ? 'on' : ''}" data-amtog="${r.lvl}:${r.id}" aria-label="${r.on ? 'Tắt' : 'Bật'}" title="${r.on ? 'Đang bật — bấm để tắt' : 'Đang tắt — bấm để bật'}"></button>
-      ${thumb}<div class="t">${nameEl}${rec ? `<span class="rp ${rec.type}">${REC_LBL[rec.type]}</span>` : ''}<div class="s"><button class="lnk" data-open="${r.lvl}:${r.id}" style="padding:0;font-size:11px">📊 Chi tiết</button> · ${esc(r.acc || '')}${r.lvl !== 'campaign' && r.sub ? ' · ' + esc(r.sub) : ''}</div></div></div></td>`;
+      ${thumb}<div class="t">${nameEl}${rec ? `<span class="rp ${rec.type}">${REC_LBL[rec.type]}</span>` : ''}<div class="s"><button class="lnk" data-open="${r.lvl}:${r.id}" style="padding:0;font-size:11px">📊 Chi tiết</button>${r.lvl === 'adset' ? ' · <button class="lnk" data-dup="' + esc(r.id) + '" style="padding:0;font-size:11px">⧉ Nhân bản</button>' : ''} · ${esc(r.acc || '')}${r.lvl !== 'campaign' && r.sub ? ' · ' + esc(r.sub) : ''}</div></div></div></td>`;
     h += `<td class="l"><span class="dl ${r.dl.c}"><i></i><span>${esc(r.dl.t)}${r.dl.sub ? `<span class="sub">${esc(r.dl.sub)}</span>` : ''}</span></span></td>`;
     h += `<td>${r.bud.edit ? `<span class="bud" data-open="${r.lvl}:${r.id}">${esc(r.bud.t)}</span>` : `<span class="${r.bud.muted ? 'faint' : ''}">${esc(r.bud.t)}</span>`}${r.bud.sub ? `<div class="xs faint">${r.bud.sub}</div>` : ''}${paceHtml(r.pace)}</td>`;
     const cp = amCompare && r.pm ? r.pm : null;
@@ -3195,6 +3265,88 @@ function openBulkBudget() {
   openSheet(''); draw();
 }
 
+// ---------- NHÂN BẢN NHÓM QUẢNG CÁO ----------
+const DUP = { n: 1, status: 'PAUSED', deep: true, suffix: ' - Bản sao', budMode: 'keep', budget: 0, camp: '' };
+const DUP_ST = { PAUSED: 'Tạm dừng', ACTIVE: 'Bật ngay', INHERITED_FROM_SOURCE: 'Giống bản gốc' };
+function dupTargets(ids) {
+  const rows = window._amRows || [];
+  return ids.map(id => {
+    const r = rows.find(x => x.id === id && x.lvl === 'adset');
+    const a = D.adsets[id], ins = D.ins.adset[id] || {};
+    const abo = !!(a && a.daily_budget > 0);
+    return {
+      id, abo, cur: abo ? a.daily_budget : 0,
+      cbo: !!(a && !abo && a.camp && a.camp.daily_budget > 0),
+      name: (r && r.name) || (a && a.name) || ins.name || id,
+      accId: (r && r.accId) || (a && a.accId) || ins.accId,
+      acc: (r && r.acc) || (a && a.accName) || ins.accName || '',
+      campaignId: (a && a.campaignId) || ins.campaignId || ''
+    };
+  });
+}
+function openDuplicate(ids) {
+  if (!D) return;
+  ids = [...new Set((ids || []).filter(Boolean))];
+  if (!ids.length) { toast('Chọn ít nhất 1 nhóm quảng cáo để nhân bản', 'info'); return; }
+  const list = dupTargets(ids);
+  const accIds = [...new Set(list.map(t => t.accId).filter(Boolean))];
+  const camps = accIds.length === 1 ? Object.values(D.campaigns).filter(cc => cc.accId === accIds[0]).sort((x, y) => (x.name || '').localeCompare(y.name || '', 'vi')) : [];
+  DUP.camp = '';
+  const sfx = () => { let s = DUP.suffix || ' - Bản sao'; if (!/^\s/.test(s)) s = ' ' + s; return s; };
+  const newName = (t, i) => t.name + sfx() + (DUP.n > 1 ? ' ' + i : '');
+  const prevHtml = () => {
+    const total = list.length * DUP.n;
+    const addBud = DUP.status === 'PAUSED' ? 0 : list.reduce((s, t) => s + (t.abo ? (DUP.budMode === 'amt' && DUP.budget ? DUP.budget : t.cur) : 0), 0) * DUP.n;
+    return `<div style="margin-top:10px;max-height:28vh;overflow:auto">${list.map(t => `<div class="bbrow"><div class="sm b clamp2">${esc(t.name)}</div><div class="xs muted" style="text-align:right;white-space:nowrap">${t.abo ? 'NS ' + k(DUP.budMode === 'amt' && DUP.budget ? DUP.budget : t.cur) : t.cbo ? 'CBO' : ''}</div><div class="xs faint" style="grid-column:1/-1">→ ${esc(newName(t, 1))}${DUP.n > 1 ? ' … ' + esc(newName(t, DUP.n)) : ''}</div></div>`).join('')}</div>
+      <div class="row between" style="margin-top:10px"><span class="sm muted">Sẽ tạo</span><span class="sm b num">${total} nhóm mới${addBud ? ' · NS thêm ≈ ' + vnd(addBud) + '/ngày' : ''}</span></div>
+      ${total > 30 ? '<div class="banner warn" style="margin-top:8px">⚠️ Tối đa 30 bản sao mỗi lần — giảm số bản sao hoặc số nhóm đã chọn.</div>' : ''}`;
+  };
+  const draw = () => {
+    const hasAbo = list.some(t => t.abo), hasCbo = list.some(t => t.cbo);
+    $('sheet').innerHTML = `<div class="grab"></div><div class="b lg">⧉ Nhân bản ${list.length} nhóm quảng cáo</div>
+      <p class="hint">Tạo bản sao ngay trên Meta, nhóm gốc giữ nguyên. Hoàn tác trong tab Nhật ký sẽ tắt bản sao.</p>
+      <label class="fl">Số bản sao cho mỗi nhóm</label>
+      <div class="seg">${[1, 2, 3, 5, 10].map(n => `<button data-dupn="${n}" class="${DUP.n === n ? 'on' : ''}">${n}</button>`).join('')}</div>
+      <label class="fl">Trạng thái bản sao</label>
+      <div class="seg">${Object.entries(DUP_ST).map(([key, l]) => `<button data-dups="${key}" class="${DUP.status === key ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${DUP.status !== 'PAUSED' ? '<div class="banner warn" style="margin-top:8px">⚠️ Bản sao chạy ngay dùng cùng tệp đối tượng với bản gốc nên sẽ cạnh tranh nhau trong đấu giá và vào lại giai đoạn học. Nên để <b>Tạm dừng</b>, chỉnh tệp/content rồi mới bật.</div>' : ''}
+      ${hasAbo ? `<label class="fl">Ngân sách ngày của bản sao</label>
+        <div class="seg"><button data-dupbm="keep" class="${DUP.budMode === 'keep' ? 'on' : ''}">Giữ như bản gốc</button><button data-dupbm="amt" class="${DUP.budMode === 'amt' ? 'on' : ''}">Đặt mức mới</button></div>
+        ${DUP.budMode === 'amt' ? `<input id="dupAmt" class="field num" inputmode="numeric" value="${DUP.budget || ''}" placeholder="VD: 100000" style="margin-top:8px">` : ''}` : ''}
+      ${hasCbo ? '<div class="hint">Nhóm thuộc chiến dịch CBO dùng chung ngân sách của chiến dịch nên không có ngân sách riêng.</div>' : ''}
+      ${camps.length > 1 ? `<label class="fl">Chiến dịch đích</label><select id="dupCamp" class="field"><option value="">Giữ nguyên chiến dịch gốc</option>${camps.map(cc => `<option value="${esc(cc.id)}" ${DUP.camp === cc.id ? 'selected' : ''}>${esc(cc.name)}</option>`).join('')}</select>` : ''}
+      <label class="fl">Hậu tố tên bản sao</label><input id="dupSfx" class="field" value="${esc(DUP.suffix)}">
+      <label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" class="chk" id="dupDeep" ${DUP.deep ? 'checked' : ''}> <span class="sm">Sao chép cả quảng cáo bên trong nhóm</span></label>
+      <div id="dupPrev">${prevHtml()}</div>
+      <div class="acts" style="margin-top:12px"><button class="btn grow" data-act="closeSheet">Huỷ</button><button class="btn p grow" id="dupGo">Nhân bản</button></div>`;
+    const sh = $('sheet');
+    sh.querySelectorAll('[data-dupn]').forEach(b => b.onclick = ev => { ev.stopPropagation(); DUP.n = +b.dataset.dupn; draw(); });
+    sh.querySelectorAll('[data-dups]').forEach(b => b.onclick = ev => { ev.stopPropagation(); DUP.status = b.dataset.dups; draw(); });
+    sh.querySelectorAll('[data-dupbm]').forEach(b => b.onclick = ev => { ev.stopPropagation(); DUP.budMode = b.dataset.dupbm; draw(); });
+    const refresh = () => { $('dupPrev').innerHTML = prevHtml(); };
+    const ia = $('dupAmt'); if (ia) ia.oninput = e => { DUP.budget = parseInt(String(e.target.value).replace(/\D/g, '')) || 0; refresh(); };
+    $('dupSfx').oninput = e => { DUP.suffix = e.target.value; refresh(); };
+    $('dupDeep').onchange = e => { DUP.deep = e.target.checked; };
+    const ic = $('dupCamp'); if (ic) ic.onchange = e => { DUP.camp = e.target.value; };
+    $('dupGo').onclick = () => {
+      if (list.length * DUP.n > 30) { toast('Tối đa 30 bản sao mỗi lần', 'err'); return; }
+      if (DUP.budMode === 'amt' && list.some(t => t.abo) && !(DUP.budget >= 1000)) { toast('Nhập ngân sách ngày cho bản sao', 'err'); return; }
+      const items = [];
+      list.forEach(t => {
+        for (let i = 1; i <= DUP.n; i++) {
+          const suffix = sfx() + (DUP.n > 1 ? ' ' + i : '');
+          items.push({
+            action: { kind: 'duplicate', id: t.id, type: 'adset', name: t.name + suffix, src: t.name, opts: { status: DUP.status, deep: DUP.deep, suffix, campaignId: DUP.camp && DUP.camp !== t.campaignId ? DUP.camp : '', budget: t.abo && DUP.budMode === 'amt' ? DUP.budget : 0 } },
+            reason: 'Nhân bản nhóm QC', acc: t.acc
+          });
+        }
+      });
+      closeSheet(); confirmActions(items);
+    };
+  };
+  openSheet(''); draw();
+}
+
 // ---------- XẾP HẠNG CREATIVE ----------
 let crGroup = LS.get('ao_crgroup', 'content'); // 'content' = theo hình/video thật · 'name' = theo tên quảng cáo
 let crSort = { k: 's', d: -1 };
@@ -3216,7 +3368,7 @@ function creativeGroups() {
   ids.forEach(id => {
     const live = D.ads[id], ins = D.ins.ad[id];
     const meta = Object.assign({}, ins || {}, live || {});
-    if (!inScope(meta.project)) return;
+    if (!inScope(meta.project, meta.accId)) return;
     if (amSel.adset.size && !amSel.adset.has(meta.adsetId)) return;
     if (!amSel.adset.size && amSel.campaign.size && !amSel.campaign.has(meta.campaignId)) return;
     const m = aggKeys(ins, dates), pm = aggKeys(ins, pkeys, pf);
@@ -3433,7 +3585,7 @@ function curKeys() { return keysFor(PR.since, PR.until); }
 function prevKeys() { const [a, b] = prevRange(); return keysFor(a, b); }
 function prevF() { return PR.preset === 'today' ? expectedFrac() : 1; }
 function aggKeys(entry, keys, f) { const m = emptyM(); if (entry && entry.d) keys.forEach(kk => addInto(m, entry.d[kk])); return fin(scaleM(m, f || 1)); }
-function projAggKeys(proj, keys, f) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if (proj === 'ALL' || e.project === proj) keys.forEach(kk => addInto(m, e.d[kk])); }); return fin(scaleM(m, f || 1)); }
+function projAggKeys(proj, keys, f) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && accOk(e.accId, proj)) keys.forEach(kk => addInto(m, e.d[kk])); }); return fin(scaleM(m, f || 1)); }
 
 // tải dữ liệu cho khoảng ngày ngoài 15 ngày đã có
 const RANGE_STATE = {};
@@ -3634,7 +3786,7 @@ function openEntity(lvl, id) {
     </div>
     <div class="acts" style="margin-top:14px">
       ${e.active ? `<button class="btn kill" id="eToggle">⏸ Tắt ${lvlLbl}</button>` : `<button class="btn scale" id="eToggle">▶ Bật ${lvlLbl}</button>`}
-      ${post}<a class="btn" href="${amUrl}" target="_blank" rel="noopener">Mở Ads Manager</a><button class="btn ghost" data-act="closeSheet">Đóng</button></div>`);
+      ${lvl === 'adset' ? '<button class="btn" data-dup="' + esc(e.id) + '">⧉ Nhân bản</button>' : ''}${post}<a class="btn" href="${amUrl}" target="_blank" rel="noopener">Mở Ads Manager</a><button class="btn ghost" data-act="closeSheet">Đóng</button></div>`);
   mountBreakdown({ id, project: e.project }, K);
   $('eToggle').onclick = () => { closeSheet(); confirmActions([{ action: { kind: e.active ? 'pause' : 'activate', id, type: lvl, name: e.name }, reason: 'Thao tác thủ công', acc: e.accName }]); };
   if (e.bt) {
@@ -3658,13 +3810,13 @@ function renderLog() {
       const e = x.type === 'ad' ? D.ins.ad[x.eid] : x.type === 'adset' ? D.ins.adset[x.eid] : null;
       if (e && x.snap.day !== D.days[0]) { const m = agg(e, [D.days[0]]); now = `<div class="m"><div class="l">Hôm nay</div><div class="v num">${k(m.s)} · ${m.r} KQ</div><div class="s">CPR ${m.r ? k(m.cpr) : '—'}</div></div>`; }
     }
-    const lbl = x.kind === 'pause' ? '⏸ Tắt' : x.kind === 'activate' ? '▶ Bật' : (x.to > x.from ? '↑ Tăng NS ' : '↓ Giảm NS ') + k(x.from) + ' → ' + k(x.to);
+    const lbl = x.kind === 'pause' ? '⏸ Tắt' : x.kind === 'activate' ? '▶ Bật' : x.kind === 'duplicate' ? '⧉ Nhân bản nhóm' : (x.to > x.from ? '↑ Tăng NS ' : '↓ Giảm NS ') + k(x.from) + ' → ' + k(x.to);
     return `<div class="card" style="${x.undone ? 'opacity:.6' : ''}">
       <div class="row between"><span class="b sm">${esc(lbl)}</span><span class="xs muted">${dateTimeVN(x.ts)}${x.demo ? ' · thử' : ''}</span></div>
       <div class="sm" style="margin-top:4px;line-height:1.35">${esc(x.name)}</div>
       <div class="xs muted" style="margin-top:2px">${esc(x.acc)}${x.reason ? ' · ' + esc(x.reason) : ''}</div>
       ${x.snap ? `<div class="mgrid"><div class="m"><div class="l">Lúc thao tác (${ddmm(x.snap.day)})</div><div class="v num">${k(x.snap.s)} · ${x.snap.r} KQ</div><div class="s">CPR ${x.snap.r ? k(x.snap.cpr) : '—'}</div></div>${now}</div>` : ''}
-      <div class="acts">${x.undone ? '<span class="xs muted">↩ Đã hoàn tác ' + dateTimeVN(x.undoneAt) + '</span>' : `<button class="btn" data-undo="${x.id}">↩ Hoàn tác</button>`}</div></div>`;
+      <div class="acts">${x.undone ? '<span class="xs muted">↩ Đã hoàn tác ' + dateTimeVN(x.undoneAt) + '</span>' : `<button class="btn" data-undo="${x.id}">${x.kind === 'duplicate' ? '↩ Tắt bản sao' : '↩ Hoàn tác'}</button>`}</div></div>`;
   }).join('') + '</div>';
 }
 
@@ -3848,12 +4000,14 @@ function switchTab(tab) {
 }
 
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
   if (ds.sel !== undefined) { if (t.checked) selected.add(ds.sel); else selected.delete(ds.sel); renderBulk(); return; }
   if (ds.tab) { closeSheet(); switchTab(ds.tab); return; }
+  if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
+  if (ds.dup) { openDuplicate([ds.dup]); return; }
   if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); return; }
   if (ds.focus) { focusDay = ds.focus; selected.clear(); renderAll(); return; }
   if (ds.filter) { recFilter = recFilter === ds.filter ? 'all' : ds.filter; renderTodo(); return; }
@@ -3899,6 +4053,7 @@ document.addEventListener('click', ev => {
     case 'amOff': amBulk('off'); break;
     case 'amOn': amBulk('on'); break;
     case 'amBudget': openBulkBudget(); break;
+    case 'amDup': openDuplicate(amSelectedRows().map(r => r.id)); break;
     case 'openHW': openHW(); break;
     case 'hwRetry': if (HW.view === 'hour') EXT.hourlyState = ''; else EXT.dailyState = ''; drawHW(); if (HW.view === 'hour') loadExtHourly(); else loadExtDaily(); break;
     case 'copyFatigue': copyFatigue(); break;
