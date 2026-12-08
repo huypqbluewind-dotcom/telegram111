@@ -230,6 +230,24 @@ table.am td.l{text-align:left}
 .amname a,.amname .lk{color:#7fb2ff;font-weight:600;cursor:pointer;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 @media(max-width:600px){.amname a,.amname .lk{-webkit-line-clamp:1}}
 .amname .lk:hover{text-decoration:underline}
+.amwrap.cards{overflow:visible;border:0;background:transparent;border-radius:0}
+.amcards{display:flex;flex-direction:column;gap:10px}
+.amsortbar{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.amsortbar .field{padding:7px 9px;font-size:12.5px}
+.amcard{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px}
+.amcard.sel{border-color:#3b82f6;background:#14274a}
+.amcard.tot{background:#1a2438;border-color:#33425f}
+.amcard .hd{display:flex;align-items:flex-start;gap:10px}
+.amcard .hd .t{min-width:0;flex:1}
+.amcard .nm .lk{color:#7fb2ff;font-weight:700;line-height:1.35;word-break:break-word;cursor:pointer}
+.amcard .sub{font-size:11.5px;color:var(--muted-foreground);margin-top:3px;line-height:1.35}
+.amcard .mt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.amcard .mt>div{background:var(--card2);border-radius:10px;padding:7px 8px;min-width:0}
+.amcard .mt .l{font-size:10.5px;color:var(--muted-foreground)}
+.amcard .mt .v{font-weight:700;font-size:14.5px;margin-top:1px;white-space:nowrap}
+.amcard .mt .dt{margin-top:1px}
+.amcard .ft{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px;flex-wrap:wrap}
+.amcard .ft button.lnk{font-size:12.5px;padding:4px 0}
 .amname .s{font-size:11px;color:var(--faint);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .amname .ic{font-size:13px;opacity:.75;padding:0 2px;flex:none}
 .sw{position:relative;width:34px;height:20px;border-radius:99px;background:#3b475d;flex:none;transition:background .15s;margin-top:1px}
@@ -401,6 +419,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
         <option value="10">10 hàng</option><option value="20">20 hàng</option><option value="30">30 hàng</option><option value="50">50 hàng</option><option value="100">100 hàng</option><option value="200">200 hàng</option>
       </select>
       <label class="row xs b" style="gap:6px;white-space:nowrap;padding:0 4px"><input type="checkbox" id="amCmp" class="chk" style="width:16px;height:16px" checked> So sánh kỳ trước</label>
+      <button id="amViewBtn" class="btn" style="white-space:nowrap" title="Đổi giữa dạng thẻ và dạng bảng">▦ Thẻ</button>
     </div>
     <div id="amChips" class="row wrapf" style="gap:6px;margin:0 0 8px"></div>
     <div id="crNote" class="xs muted hidden" style="margin:0 2px 8px;line-height:1.5"></div>
@@ -2557,9 +2576,49 @@ function actionDesc(a) {
 }
 
 // Nhân bản nhóm QC: POST /{adset_id}/copies  (deep_copy = sao chép cả quảng cáo bên trong)
+const AD_EFF = '["ACTIVE","PAUSED","PENDING_REVIEW","DISAPPROVED","WITH_ISSUES","IN_PROCESS","PREAPPROVED","CAMPAIGN_PAUSED","ADSET_PAUSED"]';
+async function gjson(path, params) {   // GET Graph, ném lỗi nếu Meta báo lỗi
+  const q = new URLSearchParams(Object.assign({ access_token: getToken() }, params || {}));
+  const res = await fetch(GRAPH + path + '?' + q.toString());
+  const j = await res.json().catch(() => ({}));
+  if (j.error) throw new Error(j.error.error_user_msg || j.error.message);
+  return j;
+}
+// Kiểm tra nhóm mới đã có đủ quảng cáo chưa; thiếu thì sao chép bù từng quảng cáo từ nhóm gốc
+async function ensureCopiedAds(srcId, newId, o) {
+  const out = { src: 0, copied: 0, filled: 0, on: 0 };
+  try {
+    const src = (await gjson(srcId + '/ads', { fields: 'id,status', effective_status: AD_EFF, limit: 200 })).data || [];
+    out.src = src.length;
+    if (!src.length || o.deep === false) return out;
+    const getCopies = async () => (await gjson(newId + '/ads', { fields: 'id,status,source_ad_id', effective_status: AD_EFF, limit: 200 })).data || [];
+    let copies = [];
+    for (let t = 0; t < 4; t++) {                 // Meta có thể sao chép quảng cáo trễ vài giây
+      await sleep(t === 0 ? 800 : 2500);
+      copies = await getCopies();
+      if (copies.length >= src.length) break;
+    }
+    if (copies.length < src.length) {
+      const have = new Set(copies.map(x => x.source_ad_id).filter(Boolean));
+      const canMatch = copies.every(x => x.source_ad_id);        // chỉ sao chép bù khi biết chắc quảng cáo nào còn thiếu
+      const missing = canMatch ? src.filter(x => !have.has(x.id)) : [];
+      for (const ad of missing) {
+        const body = new URLSearchParams({ access_token: getToken(), adset_id: newId, status_option: 'INHERITED_FROM_SOURCE' });
+        const r = await fetch(GRAPH + ad.id + '/copies', { method: 'POST', body });
+        const j = await r.json().catch(() => ({}));
+        if (!j.error) out.filled++;
+      }
+      if (out.filled) { try { copies = await getCopies(); } catch (e) { /* giữ số cũ */ } }
+    }
+    out.copied = copies.length;
+    out.on = copies.filter(x => x.status === 'ACTIVE').length;
+  } catch (e) { out.err = e.message; }
+  return out;
+}
 async function copyAdset(a) {
   const o = a.opts || {};
-  if (demoMode) { await sleep(400); return { ok: true, newId: 'demo_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) }; }
+  const note = ai => o.deep === false ? 'Không kèm quảng cáo' : ai.err ? 'Chưa kiểm tra được quảng cáo' : !ai.src ? 'Nhóm gốc không có quảng cáo' : 'Kèm ' + ai.copied + '/' + ai.src + ' quảng cáo' + (ai.filled ? ' (sao chép bù ' + ai.filled + ')' : '');
+  if (demoMode) { await sleep(400); const ai = { src: 2, copied: 2, filled: 0, on: 2 }; return { ok: true, newId: 'demo_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ads: ai, note: note(ai) }; }
   const body = new URLSearchParams({ access_token: getToken(), deep_copy: o.deep === false ? 'false' : 'true', status_option: o.status || 'PAUSED', rename_options: JSON.stringify({ rename_suffix: o.suffix || ' - Bản sao' }) });
   if (o.campaignId) body.set('campaign_id', o.campaignId);
   try {
@@ -2568,14 +2627,35 @@ async function copyAdset(a) {
     if (j.error) return { ok: false, msg: j.error.error_user_msg || j.error.message || 'Meta từ chối nhân bản' };
     const nid = j.copied_adset_id || ((j.ad_object_ids || []).find(x => x.ad_object_type === 'ad_set') || {}).copied_id || '';
     if (!nid) return { ok: false, msg: 'Meta không trả về ID nhóm mới' };
+    let warn = '';
     if (o.budget > 0) {
       const b2 = new URLSearchParams({ access_token: getToken(), daily_budget: String(Math.round(o.budget)) });
       const r2 = await fetch(GRAPH + nid, { method: 'POST', body: b2 });
       const j2 = await r2.json().catch(() => ({}));
-      if (!(j2.success || j2.id)) return { ok: true, newId: nid, warn: 'Đã nhân bản nhưng chưa đặt được ngân sách mới' + (j2.error ? ' (' + (j2.error.error_user_msg || j2.error.message) + ')' : '') };
+      if (!(j2.success || j2.id)) warn = 'Đã nhân bản nhưng chưa đặt được ngân sách mới' + (j2.error ? ' (' + (j2.error.error_user_msg || j2.error.message) + ')' : '');
     }
-    return { ok: true, newId: nid };
+    const ai = await ensureCopiedAds(a.id, nid, o);
+    if (!warn && o.deep !== false && ai.src && ai.copied < ai.src) warn = 'Nhóm mới mới có ' + ai.copied + '/' + ai.src + ' quảng cáo — kiểm tra lại trong Ads Manager';
+    return { ok: true, newId: nid, ads: ai, note: note(ai), warn };
   } catch (e) { return { ok: false, msg: 'Lỗi mạng: ' + e.message }; }
+}
+// Bảng kết quả sau khi nhân bản
+function openDupResult(list) {
+  window._dupLast = list;
+  const nAds = list.reduce((s, x) => s + ((x.ads && x.ads.copied) || 0), 0);
+  const rows = list.map(x => {
+    const ad = x.ads || {}; const bad = ad.src && ad.copied < ad.src;
+    const act = (x.accId || '').replace('act_', '');
+    const url = act ? 'https://adsmanager.facebook.com/adsmanager/manage/adsets?act=' + act + '&selected_adset_ids=' + x.id : '';
+    return `<div class="bbrow"><div class="sm b clamp2">${esc(x.name)}</div>
+      <div class="sm num" style="text-align:right;white-space:nowrap"><b class="${bad || (!ad.src && ad.err) ? 'bad' : 'good'}">${ad.src ? ad.copied + '/' + ad.src + ' QC' : '0 QC'}</b></div>
+      <div class="xs muted" style="grid-column:1/-1">${esc(DUP_ST[x.status] || 'Tạm dừng')}${ad.src ? ' · ' + ad.on + ' QC bật' : ''}${url && !String(x.id).startsWith('demo_') ? ' · <a class="lnk" href="' + url + '" target="_blank" rel="noopener">Mở Ads Manager</a>' : ''}${x.status !== 'ACTIVE' ? ' · <button class="lnk" data-dupon="' + esc(x.id) + '" style="padding:0;font-size:11px">▶ Bật nhóm</button>' : ''}${x.warn ? '<div class="bad" style="margin-top:2px">⚠ ' + esc(x.warn) + '</div>' : ''}</div></div>`;
+  }).join('');
+  openSheet(`<div class="grab"></div><div class="b lg">⧉ Kết quả nhân bản</div>
+    <p class="hint">Đã tạo <b>${list.length}</b> nhóm mới, kèm <b>${nAds}</b> quảng cáo.</p>
+    <div style="max-height:46vh;overflow:auto">${rows}</div>
+    <div class="hint" style="margin-top:8px">App chỉ tải nhóm đang chạy, nên nhóm tạm dừng hoặc chưa có chi tiêu sẽ chưa hiện trong bảng. Xem ở Ads Manager hoặc bấm “Bật nhóm” tại đây.</div>
+    <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="closeSheet">Đóng</button></div>`);
 }
 async function postMeta(a) {
   if (a.kind === 'duplicate') return copyAdset(a);
@@ -2613,7 +2693,7 @@ function snapshotOf(a) {
 }
 async function runActions(items) {
   // items: [{action, reason, recKey, acc}]
-  let ok = 0; const fails = [], warns = [];
+  let ok = 0; const fails = [], warns = [], dupRes = [];
   const log = LS.get('ao_log', []);
   if (items.some(it => it.action.kind === 'duplicate')) toast('⧉ Đang nhân bản trên Meta…', 'info', 60000);
   for (const it of items) {
@@ -2622,8 +2702,9 @@ async function runActions(items) {
     if (res.ok) {
       ok++;
       if (res.warn) warns.push((a.name || a.id) + ': ' + res.warn);
+      if (a.kind === 'duplicate') dupRes.push({ id: res.newId, name: a.name, src: a.src, acc: it.acc || '', accId: a.accId || '', status: (a.opts || {}).status, ads: res.ads, warn: res.warn || '' });
       applyLocal(a);
-      const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), kind: a.kind, eid: a.id, type: a.type, name: a.name, acc: it.acc || '', from: a.from || 0, to: a.to || 0, reason: it.reason || '', snap: snapshotOf(a), newId: res.newId || '', demo: demoMode, undone: false };
+      const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), kind: a.kind, eid: a.id, type: a.type, name: a.name, acc: it.acc || '', from: a.from || 0, to: a.to || 0, reason: (it.reason || '') + (res.note ? ' · ' + res.note : ''), snap: snapshotOf(a), newId: res.newId || '', demo: demoMode, undone: false };
       log.unshift(entry);
       if (it.recKey) doneMap[it.recKey] = { id: entry.id, label: actionLabel(a), ts: entry.ts };
       // Feature 1: Cooldown — ghi nhận thời điểm thay đổi ngân sách để ẩn rec 48h sau
@@ -2650,6 +2731,7 @@ async function runActions(items) {
   if (!demoMode && ok && items.some(it => it.action.kind === 'duplicate')) setTimeout(() => { if (!isFetching) fetchAll(); }, 1500);   // tải lại để thấy nhóm mới
   selected.clear();
   renderAll();
+  if (dupRes.length) openDupResult(dupRes);
 }
 
 function confirmActions(items) {
@@ -3125,14 +3207,19 @@ function nameOf(lvl, id) {
 
 function sizeAmWrap() {
   const w = $('amTable'); if (!w) return;
+  if (w.classList.contains('cards')) { w.style.maxHeight = 'none'; return; }
   const rect = w.getBoundingClientRect();
   const vh = window.innerHeight || document.documentElement.clientHeight;
   const avail = vh - rect.top - 8;
   w.style.maxHeight = Math.max(250, avail) + 'px';
 }
-window.addEventListener('resize', () => { if (currentTab === 'perf') sizeAmWrap(); });
+window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCardMode() !== window._amModeLast) renderAmTable(); else sizeAmWrap(); } });
 
+// Điện thoại (<700px) mặc định xem dạng thẻ; nút ▦/☰ để đổi
+function amCardMode() { const v = LS.get('ao_amview', 'auto'); return amLvl !== 'creative' && (v === 'cards' || (v === 'auto' && window.innerWidth < 700)); }
 function renderAmTable() {
+  $('amTable').classList.toggle('cards', amCardMode()); window._amModeLast = amCardMode();
+  { const vb = $('amViewBtn'); if (vb) { vb.textContent = amCardMode() ? '☰ Bảng' : '▦ Thẻ'; vb.classList.toggle('hidden', amLvl === 'creative'); } }
   $('crNote').classList.toggle('hidden', amLvl !== 'creative'); $('amFilter').classList.toggle('hidden', amLvl === 'creative');
   if (amLvl === 'creative') { renderCreativeTable(); return; }
   const allRows = amRows(amLvl);
@@ -3143,6 +3230,7 @@ function renderAmTable() {
   const REC_LBL = { kill: 'Nên tắt', cut: 'Nên giảm', scale: 'Nên tăng', watch: 'Xem lại' };
   const evLbl = EVENTS[S.events[currentProject === 'ALL' ? 'GD' : currentProject]].label.split(' (')[0];
   const SALES = isSales(); const RT = roasT(currentProject);
+  if (amCardMode()) { renderAmCards(allRows, rows, sel, recMap, REC_LBL, SALES, RT); return; }
   const cols = [
     ['dl', 'Phân phối', 'l'], ['bud', 'Ngân sách'], ['r', resultLabel()], ...(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS']] : []), ['cpr', 'Chi phí / ' + resultLabel().toLowerCase()], ...(SALES ? [['aov', 'AOV']] : []), ['s', 'Số tiền đã chi tiêu'],
     ['imp', 'Lượt hiển thị'], ['lc', 'Click vào liên kết'], ['ctrL', 'CTR (liên kết)'], ['cpc', 'CPC (liên kết)'], ['cpm', 'CPM'], ['cr', 'Tỷ lệ click → KQ']
@@ -3180,6 +3268,57 @@ function renderAmTable() {
     <td></td><td></td><td>${t.r ? nf.format(t.r) : '—'}${T_(t.r, 'r', 'up', true)}</td>${SALES ? `<td>${t.rv ? vnd(t.rv) : '—'}${T_(t.rv, 'rv', 'up', true)}</td><td><b>${t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${T_(t.roas, 'roas', 'up', t.s && tp.s)}</td>` : ''}<td>${t.r ? vnd(t.cpr) : '—'}${T_(t.cpr, 'cpr', 'down', t.r && tp.r)}</td>${SALES ? `<td>${t.r && t.rv ? vnd(t.aov) : '—'}${T_(t.aov, 'aov', 'up', t.r && tp.r)}</td>` : ''}<td>${vnd(t.s)}${T_(t.s, 's', 'n', true)}</td><td>${nf.format(t.imp)}${T_(t.imp, 'imp', 'n', true)}</td><td>${nf.format(t.lc)}${T_(t.lc, 'lc', 'up', true)}</td><td>${t.imp ? pct(t.ctrL) : '—'}${T_(t.ctrL, 'ctrL', 'up', t.imp)}</td><td>${t.lc ? vnd(t.cpc) : '—'}${T_(t.cpc, 'cpc', 'down', t.lc)}</td><td>${t.imp ? vnd(t.cpm) : '—'}${T_(t.cpm, 'cpm', 'down', t.imp)}</td><td>${t.lc ? pct(t.cr) : '—'}${T_(t.cr, 'cr', 'up', t.lc && tp.lc)}</td></tr></tfoot></table>`;
   const wrap = $('amTable'); const sx = wrap.scrollLeft, sy = wrap.scrollTop;
   wrap.innerHTML = h; wrap.scrollLeft = sx; wrap.scrollTop = sy;
+  sizeAmWrap();
+  window._amRows = allRows;
+  renderPaceSum();
+}
+function renderAmCards(allRows, rows, sel, recMap, REC_LBL, SALES, RT) {
+  const wrap = $('amTable');
+  const tile = (label, val, dh) => `<div><div class="l">${label}</div><div class="v num">${val}</div>${dh || ''}</div>`;
+  const cardsHtml = rows.slice(0, 200).map(r => {
+    const K = targetFor(r.project).v, dcls = statusDot(r.m, K, r.project), rec = recMap[r.lvl + ':' + r.id];
+    const pmm = amCompare && r.pm ? r.pm : null;
+    const D_ = (cur, key, kind, ok) => pmm && ok ? dlt(cur, pmm[key], kind) : '';
+    const cc = dcls === 'g' ? 'good' : dcls === 'a' ? 'warn' : dcls === 'r' ? 'bad' : '';
+    const rcls = !RT || !r.m.s ? '' : r.m.roas >= RT * 1.15 ? 'good' : r.m.roas >= RT * 0.85 ? 'warn' : 'bad';
+    const thumb = r.thumb ? `<img class="thumb" style="width:38px;height:38px" src="${esc(r.thumb)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+    const nameEl = r.lvl === 'ad' ? `<span class="lk" data-open="ad:${r.id}">${esc(r.name)}</span>` : `<span class="lk" data-amdrill="${r.lvl}:${r.id}">${esc(r.name)}</span>`;
+    const tiles = [
+      tile('Chi tiêu', r.m.s ? k(r.m.s) : '0đ', D_(r.m.s, 's', 'n', true)),
+      tile(resultLabel(), r.m.r ? nf.format(r.m.r) : '—', D_(r.m.r, 'r', 'up', true)),
+      tile(SALES ? 'CPA' : 'CPR', r.m.r ? `<span class="${cc}">${k(r.m.cpr)}</span>` : '—', D_(r.m.cpr, 'cpr', 'down', r.m.r && pmm && pmm.r))
+    ];
+    if (SALES) tiles.push(
+      tile('Doanh thu', r.m.rv ? k(r.m.rv) : '—', D_(r.m.rv, 'rv', 'up', true)),
+      tile('ROAS', r.m.s && r.m.rv ? `<span class="${rcls}">${r.m.roas.toFixed(2).replace('.', ',')}x</span>` : '—', D_(r.m.roas, 'roas', 'up', r.m.s && pmm && pmm.s)),
+      tile('AOV', r.m.r && r.m.rv ? k(r.m.aov) : '—', D_(r.m.aov, 'aov', 'up', r.m.r && pmm && pmm.r)));
+    else tiles.push(
+      tile('CTR link', r.m.imp ? pct(r.m.ctrL) : '—', D_(r.m.ctrL, 'ctrL', 'up', r.m.imp)),
+      tile('CPC', r.m.lc ? k(r.m.cpc) : '—', D_(r.m.cpc, 'cpc', 'down', r.m.lc)),
+      tile('CPM', r.m.imp ? k(r.m.cpm) : '—', D_(r.m.cpm, 'cpm', 'down', r.m.imp)));
+    return `<div class="amcard ${sel.has(r.id) ? 'sel' : ''}">
+      <div class="hd"><input type="checkbox" class="chk" data-amsel="${r.id}" ${sel.has(r.id) ? 'checked' : ''} aria-label="Chọn" style="width:19px;height:19px;margin-top:2px">
+        <button class="sw ${r.on ? 'on' : ''}" data-amtog="${r.lvl}:${r.id}" aria-label="${r.on ? 'Tắt' : 'Bật'}"></button>${thumb}
+        <div class="t"><div class="nm">${nameEl}</div>${rec ? `<span class="rp ${rec.type}">${REC_LBL[rec.type]}</span>` : ''}
+          <div class="sub">${r.lvl !== 'campaign' && r.sub ? esc(r.sub) + ' · ' : ''}${esc(r.acc || '')}</div></div></div>
+      <div class="mt">${tiles.join('')}</div>
+      <div class="ft"><span class="dl ${r.dl.c}"><i></i><span>${esc(r.dl.t)}</span></span><span class="xs muted">${r.bud.edit ? `<span class="bud" data-open="${r.lvl}:${r.id}">${esc(r.bud.t)}</span>` : esc(r.bud.t)}${r.bud.sub ? ' · ' + r.bud.sub : ''}</span></div>
+      ${paceHtml(r.pace)}
+      <div class="ft"><span><button class="lnk" data-open="${r.lvl}:${r.id}">📊 Chi tiết</button>${r.lvl === 'adset' ? ' · <button class="lnk" data-dup="' + esc(r.id) + '">⧉ Nhân bản</button>' : ''}</span></div></div>`;
+  }).join('') || `<div class="empty">Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.</div>`;
+  // thẻ tổng
+  const t = emptyM(); allRows.forEach(r => addInto(t, r.m)); fin(t);
+  const totTiles = [tile('Chi tiêu', k(t.s)), tile(resultLabel(), nf.format(t.r)), tile(SALES ? 'CPA' : 'CPR', t.r ? k(t.cpr) : '—')]
+    .concat(SALES ? [tile('Doanh thu', t.rv ? k(t.rv) : '—'), tile('ROAS', t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'), tile('AOV', t.r && t.rv ? k(t.aov) : '—')] : []);
+  const totHtml = `<div class="amcard tot"><div class="b sm">Tổng ${totalAmRows} ${AM_LVL_NAME[amLvl]} <span class="xs muted" style="font-weight:500">· đang hiển thị ${Math.min(rows.length, 200)}</span></div><div class="mt">${totTiles.join('')}</div></div>`;
+  // thanh sắp xếp
+  const allSel = rows.length && rows.every(r => sel.has(r.id));
+  const opts = [['s', 'Chi tiêu'], ['r', resultLabel()], ['cpr', SALES ? 'CPA' : 'CPR']].concat(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS'], ['aov', 'AOV']] : [['ctrL', 'CTR'], ['cpm', 'CPM']]).concat([['name', 'Tên'], ['dl', 'Phân phối']]);
+  const bar = `<div class="amsortbar"><label class="row xs b" style="gap:6px;white-space:nowrap"><input type="checkbox" class="chk" data-amall ${allSel ? 'checked' : ''} style="width:17px;height:17px"> Chọn hết</label><span class="grow"></span>
+    <select id="amSortSel" class="field" style="width:auto">${opts.map(([kk, l]) => `<option value="${kk}" ${amSort.k === kk ? 'selected' : ''}>Xếp theo: ${l}</option>`).join('')}</select>
+    <button class="btn" data-amsort="${amSort.k}" aria-label="Đảo chiều">${amSort.d < 0 ? '▼' : '▲'}</button></div>`;
+  wrap.innerHTML = bar + totHtml.replace('class="amcard tot"', 'class="amcard tot" style="margin-bottom:10px"') + `<div class="amcards">${cardsHtml}</div>`;
+  $('amSortSel').onchange = e => { const kk = e.target.value; amSort = { k: kk, d: kk === 'name' || kk === 'cpr' || kk === 'dl' ? 1 : -1 }; renderAmTable(); };
   sizeAmWrap();
   window._amRows = allRows;
   renderPaceSum();
@@ -3336,7 +3475,7 @@ function openDuplicate(ids) {
         for (let i = 1; i <= DUP.n; i++) {
           const suffix = sfx() + (DUP.n > 1 ? ' ' + i : '');
           items.push({
-            action: { kind: 'duplicate', id: t.id, type: 'adset', name: t.name + suffix, src: t.name, opts: { status: DUP.status, deep: DUP.deep, suffix, campaignId: DUP.camp && DUP.camp !== t.campaignId ? DUP.camp : '', budget: t.abo && DUP.budMode === 'amt' ? DUP.budget : 0 } },
+            action: { kind: 'duplicate', id: t.id, type: 'adset', name: t.name + suffix, src: t.name, accId: t.accId, opts: { status: DUP.status, deep: DUP.deep, suffix, campaignId: DUP.camp && DUP.camp !== t.campaignId ? DUP.camp : '', budget: t.abo && DUP.budMode === 'amt' ? DUP.budget : 0 } },
             reason: 'Nhân bản nhóm QC', acc: t.acc
           });
         }
@@ -4000,7 +4139,7 @@ function switchTab(tab) {
 }
 
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -4008,6 +4147,7 @@ document.addEventListener('click', ev => {
   if (ds.tab) { closeSheet(); switchTab(ds.tab); return; }
   if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
   if (ds.dup) { openDuplicate([ds.dup]); return; }
+  if (ds.dupon) { const x = (window._dupLast || []).find(y => y.id === ds.dupon) || {}; confirmActions([{ action: { kind: 'activate', id: ds.dupon, type: 'adset', name: x.name || ds.dupon }, reason: 'Bật bản sao', acc: x.acc || '' }]); return; }
   if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); return; }
   if (ds.focus) { focusDay = ds.focus; selected.clear(); renderAll(); return; }
   if (ds.filter) { recFilter = recFilter === ds.filter ? 'all' : ds.filter; renderTodo(); return; }
@@ -4105,6 +4245,7 @@ document.addEventListener('input', ev => {
 $('perfSearch').addEventListener('input', e => { perfQuery = e.target.value.trim(); renderPerf(); });
 $('amFilter').addEventListener('change', e => { amFilter = e.target.value; renderAmTable(); });
 $('amLimitSel').value = String(amLimit);
+$('amViewBtn').addEventListener('click', () => { LS.set('ao_amview', amCardMode() ? 'table' : 'cards'); renderAmTable(); });
 $('amLimitSel').addEventListener('change', e => { amLimit = parseInt(e.target.value) || 50; LS.set('ao_limit', amLimit); renderAmTable(); });
 $('amCmp').checked = amCompare;
 $('amCmp').addEventListener('change', e => { amCompare = e.target.checked; LS.set('ao_cmp', amCompare); renderPerf(); });
