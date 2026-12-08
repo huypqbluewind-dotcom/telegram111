@@ -852,7 +852,15 @@ function isSales(proj) { proj = proj || currentProject; return proj === 'SL' || 
 function resultUnit(proj) { return (proj || currentProject) === 'SL' ? 'lượt mua' : 'lead'; }
 
 // ---------- trạng thái ----------
+var projVis = LS.get('ao_projvis', {}) || {};               // { GD: false, ... } — false = ẩn khỏi thanh dự án
+const PROJ_ORDER = ['GD', 'AI', 'TT', 'SL', 'ALL'];
+function projVisible(p) { return projVis[p] !== false; }
 var currentProject = LS.get('ao_project', 'GD');   // dùng chung với Power BI
+function applyProjVis() {
+  if (!PROJ_ORDER.some(projVisible)) projVis = {};   // luôn còn ít nhất một dự án
+  document.querySelectorAll('#projSeg button').forEach(b => b.classList.toggle('hidden', !projVisible(b.dataset.proj)));
+  if (!projVisible(currentProject)) { currentProject = PROJ_ORDER.find(projVisible) || 'GD'; LS.set('ao_project', currentProject); selected.clear(); }
+}
 let currentTab = 'todo';
 let focusDay = null;          // 'today' | 'yesterday'
 let perfWin = 'today', perfLvl = 'campaign', perfSortKey = 's', perfQuery = '', perfActiveOnly = true;
@@ -2859,6 +2867,7 @@ function openSheet(html) { $('sheet').innerHTML = html; $('ov').classList.remove
 function closeSheet() { $('ov').classList.add('hidden'); $('sheet').classList.remove('dpsheet'); }
 
 function renderAll() {
+  applyProjVis();
   if (!focusDay) focusDay = vnNow().getUTCHours() < 10 ? 'yesterday' : 'today';
   document.querySelectorAll('#focusSeg button').forEach(b => b.classList.toggle('on', b.dataset.focus === focusDay));
   document.querySelectorAll('#projSeg button').forEach(b => b.classList.toggle('on', b.dataset.proj === currentProject));
@@ -4125,6 +4134,12 @@ function renderSettings() {
       <div class="acts"><button class="btn p" data-act="saveToken">Lưu & tải dữ liệu</button>${tok ? '<button class="btn" data-act="delToken">Xoá token</button>' : ''}<button class="btn ghost" data-act="startDemo">Dữ liệu mẫu</button></div>
       <div class="hint">Nên dùng <b>System User token</b> (Business Settings → System users) với quyền ads_read + ads_management để token không hết hạn sau 60 ngày.</div></div>
 
+    <div class="h2">👁 Dự án hiển thị</div>
+    <div class="card">
+      <div class="hint" style="margin:0 0 6px">Chọn dự án hiện trên thanh trên cùng. Tab “Tất cả” vẫn tính cả các dự án đang ẩn.</div>
+      ${PROJ_ORDER.map(p => `<label class="row" style="gap:10px;padding:8px 0;border-top:1px solid var(--border);cursor:pointer"><input type="checkbox" class="chk" data-projvis="${p}" ${projVisible(p) ? 'checked' : ''} style="width:18px;height:18px"><span class="sm b">${PROJ_NAME[p]}</span></label>`).join('')}
+    </div>
+
     <div class="h2">🎯 Mục tiêu theo dự án</div>
     ${['GD', 'AI', 'TT', 'SL'].map(projRow).join('')}
     <label class="fl">Cửa sổ ghi nhận kết quả</label>
@@ -4217,7 +4232,7 @@ function switchTab(tab) {
 }
 
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -4225,6 +4240,11 @@ document.addEventListener('click', ev => {
   if (ds.tab) { closeSheet(); switchTab(ds.tab); return; }
   if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
   if (ds.accopen !== undefined) { openAccPicker(); return; }
+  if (ds.projvis !== undefined) {
+    const p = ds.projvis, on = t.checked;
+    if (!on && PROJ_ORDER.filter(x => x !== p && projVisible(x)).length === 0) { t.checked = true; toast('Cần giữ ít nhất một dự án', 'err'); return; }
+    projVis[p] = on; LS.set('ao_projvis', projVis); renderAll(); return;
+  }
   if (ds.thm !== undefined) { LS.set('ao_theme', ds.thm); applyTheme(); if (D) { try { renderAll(); } catch (e) { /* chưa có dữ liệu */ } } openLook(); return; }
   if (ds.lay !== undefined) { LS.set('ao_layout', ds.lay); applyLayout(); openLook(); return; }
   if (ds.accpick !== undefined) { toggleAcc(ds.accpick); openAccPicker(); return; }
