@@ -293,6 +293,14 @@ span.dt{display:inline}
 @media(max-width:380px){table.am th.nm,table.am td.nm{min-width:142px;max-width:156px}}
 @media(min-width:601px){.amtabs .short{display:none}}
 body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
+/* Giao diện máy tính: rộng ở mọi tab */
+body.desk .wrap,body.desk .nav .in,body.desk .bulk .in{max-width:1400px}
+body.desk .sheet{max-width:760px}
+/* Giao diện điện thoại: khung hẹp, căn giữa (kể cả khi mở trên màn hình rộng) */
+body.phone .wrap,body.phone .nav .in,body.phone .bulk .in,body.phone.wide .wrap,body.phone.wide .nav .in,body.phone.wide .bulk .in{max-width:430px}
+body.phone .sheet{max-width:430px}
+body.phone .amtabs .short{display:inline}
+html:has(body.phone){background:#050a14}
 
 /* ===== Quick date preset bar ===== */
 .qdbar{display:flex;gap:5px;overflow-x:auto;padding:4px 0 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
@@ -364,6 +372,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
         </div>
       </div>
       <div class="row">
+        <button class="iconbtn" id="layoutBtn" data-act="toggleLayout" title="Đổi giao diện máy tính / điện thoại">🖥</button>
         <button class="iconbtn" data-act="copyReport" title="Copy / gửi báo cáo">📤</button>
         <button class="iconbtn" data-act="refresh" title="Tải lại" style="background:var(--blue-strong)"><span id="refIcon">⟳</span></button>
       </div>
@@ -4209,6 +4218,7 @@ document.addEventListener('click', ev => {
   }
   switch (ds.act) {
     case 'refresh': fetchAll(); break;
+    case 'toggleLayout': toggleLayout(); break;
     case 'datePicker': openDatePicker(); break;
     case 'copyReport': openReport(); break;
     case 'closeSheet': closeSheet(); break;
@@ -4270,6 +4280,34 @@ document.addEventListener('input', ev => {
 $('perfSearch').addEventListener('input', e => { perfQuery = e.target.value.trim(); renderPerf(); });
 $('amFilter').addEventListener('change', e => { amFilter = e.target.value; renderAmTable(); });
 $('amLimitSel').value = String(amLimit);
+// ---- Đổi giao diện máy tính / điện thoại ----
+const VIEWPORT_DEFAULT = (document.querySelector('meta[name=viewport]') || {}).content || 'width=device-width, initial-scale=1.0';
+(function mirrorPhoneCss() {   // sao chép luật CSS của điện thoại sang body.phone để dùng được cả trên màn hình rộng
+  try {
+    let css = '';
+    for (const ss of document.styleSheets) {
+      if (ss.ownerNode && ss.ownerNode.id === 'tw') continue;
+      for (const r of ss.cssRules) {
+        if (r.type === 4 && /max-width:\s*(600|759)px/.test(r.conditionText || (r.media && r.media.mediaText) || ''))
+          for (const x of r.cssRules) if (x.selectorText) css += x.selectorText.split(',').map(s => 'body.phone ' + s.trim()).join(',') + '{' + x.style.cssText + '}';
+      }
+    }
+    if (css) { const st = document.createElement('style'); st.id = 'phoneMirror'; st.textContent = css; document.head.appendChild(st); }
+  } catch (e) { /* bỏ qua */ }
+})();
+function layoutPref() { const m = LS.get('ao_layout', 'auto'); return m === 'phone' || m === 'desktop' ? m : 'auto'; }
+function layoutEffective() { const m = layoutPref(); return m !== 'auto' ? m : (Math.min(screen.width || 9999, screen.height || 9999) < 700 || window.innerWidth < 700 ? 'phone' : 'desktop'); }
+function applyLayout() {
+  const m = layoutPref(), small = Math.min(screen.width || 9999, screen.height || 9999) < 700;
+  document.body.classList.toggle('phone', m === 'phone');
+  document.body.classList.toggle('desk', m === 'desktop');
+  const mv = document.querySelector('meta[name=viewport]');
+  if (mv) mv.setAttribute('content', m === 'desktop' && small ? 'width=1100, user-scalable=yes, viewport-fit=cover' : VIEWPORT_DEFAULT);
+  const b = $('layoutBtn'); if (b) { const eff = layoutEffective(); b.textContent = eff === 'phone' ? '🖥' : '📱'; b.title = eff === 'phone' ? 'Chuyển sang giao diện máy tính' : 'Chuyển sang giao diện điện thoại'; }
+  if (typeof sizeAmWrap === 'function' && currentTab === 'perf') { try { renderAmTable(); } catch (e) { /* chưa có dữ liệu */ } }
+}
+function toggleLayout() { LS.set('ao_layout', layoutEffective() === 'phone' ? 'desktop' : 'phone'); applyLayout(); toast(layoutEffective() === 'phone' ? '📱 Giao diện điện thoại' : '🖥 Giao diện máy tính'); }
+applyLayout();
 $('amLimitSel').addEventListener('change', e => { amLimit = parseInt(e.target.value) || 50; LS.set('ao_limit', amLimit); renderAmTable(); });
 $('amCmp').checked = amCompare;
 $('amCmp').addEventListener('change', e => { amCompare = e.target.checked; LS.set('ao_cmp', amCompare); renderPerf(); });
