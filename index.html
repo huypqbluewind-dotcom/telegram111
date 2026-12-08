@@ -1858,8 +1858,9 @@ async function gget(path, params, maxPages = 15) {
     if (!res.ok || j.error) {
       const e = j.error || {};
       const msg = e.code === 190 ? 'Token đã hết hạn hoặc không hợp lệ. Vào ⚙️ Cài đặt để dán token mới.'
-        : e.code === 17 || e.code === 80004 ? 'Meta đang giới hạn tần suất gọi API. Đợi 1–2 phút rồi tải lại.'
+        : e.code === 17 || e.code === 80004 || e.code === 613 || e.code === 4 ? 'Meta đang giới hạn tần suất gọi API (có thể kéo dài 15–60 phút). App đã tạm dừng tự tải lại và đang giữ dữ liệu cũ.'
         : (e.error_user_msg || e.message || ('Lỗi Meta API (' + res.status + ')'));
+      if (e.code === 17 || e.code === 80004 || e.code === 613 || e.code === 4) LS.set('ao_rl', Date.now() + 15 * 60e3);
       const err = new Error(msg); err.code = e.code; throw err;
     }
     if (Array.isArray(j.data)) out = out.concat(j.data); else return j;
@@ -2008,22 +2009,28 @@ async function fetchAccountAds(acc, days, store, A) {
   });
   // Quảng cáo đã tắt/lưu trữ không nằm trong danh sách "ads" ở trên → bù ảnh thumbnail theo ID (mỗi lần 50 ID)
   if (!demoMode) {
-    const miss = Object.keys(A.insAd).filter(id => !A.ads[id] && !A.insAd[id].thumb && A.insAd[id].accId === acc.id);
+    const TC = LS.get('ao_thumbs', {}) || {}, nowT = Date.now(); let tcDirty = false;
+    Object.keys(A.insAd).forEach(id => { const t = TC[id]; if (!A.ads[id] && t && nowT - t.ts < 12 * 3600e3 && A.insAd[id].accId === acc.id) Object.assign(A.insAd[id], t.v); });
+    const miss = Object.keys(A.insAd).filter(id => !A.ads[id] && !A.insAd[id].thumb && !(TC[id] && nowT - TC[id].ts < 12 * 3600e3) && A.insAd[id].accId === acc.id).slice(0, 150);
     const chunks = []; for (let i = 0; i < miss.length; i += 50) chunks.push(miss.slice(i, i + 50));
     await runPool(chunks, 3, async ch => {
       try {
         const r = await gget('', { ids: ch.join(','), fields: 'id,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}' });
         ch.forEach(id => { const cr = (r[id] || {}).creative; if (!cr) return; const e = A.insAd[id];
-          e.thumb = cr.thumbnail_url || ''; e.story = cr.effective_object_story_id || ''; e.ig = cr.instagram_permalink_url || ''; e.crid = cr.id || ''; e.video = cr.video_id || ''; e.otype = cr.object_type || ''; });
+          e.thumb = cr.thumbnail_url || ''; e.story = cr.effective_object_story_id || ''; e.ig = cr.instagram_permalink_url || ''; e.crid = cr.id || ''; e.video = cr.video_id || ''; e.otype = cr.object_type || '';
+          TC[id] = { ts: nowT, v: { thumb: e.thumb, story: e.story, ig: e.ig, crid: e.crid, video: e.video, otype: e.otype } }; tcDirty = true; });
       } catch (e) { /* bù ảnh là phần phụ: lỗi thì bỏ qua, bảng vẫn hiện bình thường */ }
     });
+    if (tcDirty) { const ks = Object.keys(TC); if (ks.length > 800) ks.sort((a, b) => TC[a].ts - TC[b].ts).slice(0, ks.length - 800).forEach(k => delete TC[k]); try { LS.set('ao_thumbs', TC); } catch (e) {} }
   }
   (f7as || []).forEach(it => { A.f7as[it.adset_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
   (f7ad || []).forEach(it => { A.f7ad[it.ad_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
 }
 
-async function fetchAll() {
+async function fetchAll(auto) {
   if (isFetching) return;
+  const rlLeft = Math.ceil(((LS.get('ao_rl', 0) || 0) - Date.now()) / 60e3);
+  if (!demoMode && rlLeft > 0 && D) { if (auto !== true) toast('Meta đang giới hạn gọi API. Thử lại sau khoảng ' + rlLeft + ' phút để khỏi bị khóa lâu hơn.', 'err', 5000); return; }
   const token = getToken();
   if (!token && !demoMode) { renderNoToken(); return; }
   isFetching = true; lastError = '';
@@ -2045,11 +2052,26 @@ async function fetchAll() {
       } catch (e) { store.errors.push(acc.name + ': ' + e.message); if (e.code === 190) throw e; }
       done++; setStatus('loading', done + '/' + target.length + ' TK');
     });
+    // tài khoản lỗi (vd bị Meta giới hạn) → giữ lại dữ liệu lần tải trước thay vì để trống
+    const failed = new Set(); let carried = 0;
+    if (prev) target.forEach(acc => {
+      if (store.accounts.some(x => x.id === acc.id)) return;
+      const pa = (prev.accounts || []).find(x => x.id === acc.id); if (!pa) return;
+      failed.add(acc.id); carried++; store.accounts.push(pa);
+      ['adsets', 'campaigns'].forEach(k => Object.keys(prev[k] || {}).forEach(id => { if (prev[k][id].accId === acc.id) store[k][id] = prev[k][id]; }));
+      Object.keys(prev.ins.adset || {}).forEach(id => { if (prev.ins.adset[id].accId === acc.id) store.ins.adset[id] = prev.ins.adset[id]; });
+    });
+    if (carried) store.errors.push('đang hiện dữ liệu lần tải trước cho ' + carried + ' tài khoản bị lỗi');
     D = store; Object.keys(RANGE_STATE).forEach(kk => delete RANGE_STATE[kk]);
     renderAll();                          // hiện số liệu chiến dịch/nhóm ngay
     setStatus('loading', 'quảng cáo…');   // phần quảng cáo vẫn đang chạy ngầm
     await Promise.all(adJobs);
     store.ads = A.ads; store.ins.ad = A.insAd; store.f7 = { adset: A.f7as, ad: A.f7ad }; store.adsReady = true;
+    if (prev && failed.size) {
+      Object.keys(prev.ads || {}).forEach(id => { if (failed.has(prev.ads[id].accId) && !store.ads[id]) store.ads[id] = prev.ads[id]; });
+      Object.keys(prev.ins.ad || {}).forEach(id => { if (failed.has(prev.ins.ad[id].accId) && !store.ins.ad[id]) store.ins.ad[id] = prev.ins.ad[id]; });
+      ['adset', 'ad'].forEach(k => Object.keys((prev.f7 || {})[k] || {}).forEach(id => { if (!store.f7[k][id]) store.f7[k][id] = prev.f7[k][id]; }));
+    }
     saveCache(store);
     setStatus(demoMode ? 'demo' : 'live');
   } catch (e) {
@@ -4105,7 +4127,7 @@ function setAutoRefresh(minutes, silent) {
     }
   }
   if (minutes > 0) {
-    autoRefreshTimer = setInterval(() => { if (D && !isFetching) fetchAll(); }, minutes * 60 * 1000);
+    autoRefreshTimer = setInterval(() => { if (D && !isFetching && !document.hidden) fetchAll(true); }, minutes * 60 * 1000);
     if (!silent) toast(`Tự động làm mới mỗi ${minutes} phút`, 'ok');
   } else {
     if (!silent) toast('Đã tắt tự động làm mới', 'info');
