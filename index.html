@@ -359,7 +359,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
       <div class="row" style="gap:10px">
         <div class="logo">ADS</div>
         <div>
-          <div class="row" style="gap:6px"><b style="font-size:15px">Ads Optimizer</b><span id="status" class="pill"><span class="dot"></span>Chưa tải</span></div>
+          <div class="row" style="gap:6px"><b style="font-size:15px">Ads Optimizer</b><span id="status" class="pill" data-accopen="" style="cursor:pointer" title="Chọn tài khoản hiển thị"><span class="dot"></span>Chưa tải</span></div>
           <div id="updated" class="xs muted">—</div>
         </div>
       </div>
@@ -424,20 +424,16 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
       <select id="amFilter" class="field" style="width:auto">
         <option value="onspent">Đang bật / có chi tiêu</option><option value="spent_today">💰 Tiêu tiền hôm nay</option><option value="on">Chỉ đang bật</option><option value="all">Tất cả</option><option value="pace_slow">⏱ Tiêu chậm (hôm nay)</option><option value="pace_fast">⏱ Tiêu nhanh / sắp hết NS</option>
       </select>
-      <select id="amLimitSel" class="field" style="width:auto">
-        <option value="10">10 hàng</option><option value="20">20 hàng</option><option value="30">30 hàng</option><option value="50">50 hàng</option><option value="100">100 hàng</option><option value="200">200 hàng</option>
-      </select>
       <label class="row xs b" style="gap:6px;white-space:nowrap;padding:0 4px"><input type="checkbox" id="amCmp" class="chk" style="width:16px;height:16px" checked> So sánh kỳ trước</label>
-      <button id="amColsBtn" class="btn" style="white-space:nowrap" title="Ẩn bớt cột phụ cho dễ xem">Cột: Gọn</button>
-      <button id="amViewBtn" class="btn" style="white-space:nowrap" title="Đổi giữa dạng thẻ và dạng bảng">▦ Thẻ</button>
     </div>
     <div id="amChips" class="row wrapf" style="gap:6px;margin:0 0 8px"></div>
     <div id="crNote" class="xs muted hidden" style="margin:0 2px 8px;line-height:1.5"></div>
     <div id="paceSum" class="pacesum"></div>
     <div id="amToolExtra" class="row wrapf" style="gap:6px;margin:0 0 6px">
-      <button class="btn xs" data-act="exportCSV">⬇ Xuất CSV</button>
-      <button class="btn xs" data-act="copyTSV">📋 Copy dán Google Sheet</button>
       <button class="btn xs" data-act="openHW">🕐 Giờ & Thứ</button>
+      <select id="amLimitSel" class="field" style="width:auto;padding:5px 8px;font-size:12px">
+        <option value="10">10 hàng</option><option value="20">20 hàng</option><option value="30">30 hàng</option><option value="50">50 hàng</option><option value="100">100 hàng</option><option value="200">200 hàng</option>
+      </select>
     </div>
     <div class="amhint">← Vuốt ngang để xem thêm chỉ số · cột tên luôn cố định →</div>
   <div id="amTable" class="amwrap"></div>
@@ -1739,11 +1735,22 @@ function renderAccChips() {
     if (cur.length >= list.length) cur = [];
     if (cur.length !== accSelList().length) { accSel[currentProject] = cur; LS.set('ao_accsel', accSel); }
   }
-  if (list.length < 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
-  const sel = new Set(accSelList());
-  box.innerHTML = `<button data-accsel="" class="${sel.size ? '' : 'on'}">Tất cả TK (${list.length})</button>`
-    + list.map(a => `<button data-accsel="${esc(a.id)}" class="${sel.has(a.id) ? 'on' : ''}" title="${esc(a.name)}">${esc(a.name)}</button>`).join('');
-  box.classList.remove('hidden');
+  box.classList.add('hidden'); box.innerHTML = '';   // chip cũ đã bỏ: chọn tài khoản bằng nút Live
+}
+function openAccPicker() {
+  const list = D && currentProject !== 'ALL' ? D.accounts.filter(a => a.project === currentProject) : [];
+  if (!list.length) {
+    openSheet(`<div class="grab"></div><div class="b lg">Tài khoản hiển thị</div>
+      <p class="hint">${currentProject === 'ALL' ? 'Tab “Tất cả” luôn gồm mọi tài khoản. Chọn một dự án (GD, AI, TT, SL) để lọc theo tài khoản.' : 'Chưa có tài khoản nào được tải.'}</p>
+      <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="closeSheet">Đóng</button></div>`);
+    return;
+  }
+  const sel = new Set(accSelList()), allOn = !sel.size;
+  const row = (id, name, on, sub) => `<button class="bbrow" data-accpick="${esc(id)}" style="width:100%;text-align:left;align-items:center;gap:10px;cursor:pointer"><span style="font-size:18px;width:22px">${on ? '☑' : '☐'}</span><span class="sm b grow" style="min-width:0">${esc(name)}</span>${sub ? '<span class="xs muted">' + esc(sub) + '</span>' : ''}</button>`;
+  openSheet(`<div class="grab"></div><div class="b lg">Tài khoản hiển thị · ${esc(currentProject)}</div>
+    <p class="hint">Chọn tài khoản muốn xem. Số liệu, gợi ý và bảng sẽ chỉ tính các tài khoản đã chọn.</p>
+    <div style="max-height:50vh;overflow:auto">${row('', 'Tất cả tài khoản', allOn, list.length + ' TK')}${list.map(a => row(a.id, a.name, allOn || sel.has(a.id), (a.id || '').replace('act_', '').slice(-6))).join('')}</div>
+    <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="closeSheet">Xong</button></div>`);
 }
 function toggleAcc(id) {
   let cur = accSelList().slice();
@@ -2783,7 +2790,8 @@ function setStatus(kind, extra) {
   if (ic) ic.classList.toggle('spin', kind === 'loading');
   const map = { loading: ['pill', 'Đang tải' + (extra ? ' ' + extra : '…')], live: ['pill live', 'Live'], err: ['pill err', 'Lỗi'], demo: ['pill demo', 'Dữ liệu mẫu'], cache: ['pill', 'Bản lưu'] };
   const m = map[kind] || map.cache;
-  el.className = m[0]; el.innerHTML = '<span class="dot"></span>' + esc(m[1]);
+  const _n = D && currentProject !== 'ALL' ? D.accounts.filter(a => a.project === currentProject).length : 0, _s = accSelList().length;
+  el.className = m[0]; el.innerHTML = '<span class="dot"></span>' + esc(m[1]) + (_s && _n ? ' · ' + _s + '/' + _n + ' TK' : '') + ' <span style="font-size:9px;opacity:.8">▾</span>';
   const up = $('updated');
   if (up) up.textContent = D ? ('Cập nhật ' + dateTimeVN(D.fetchedAt) + ' · ' + D.accounts.filter(a => inScope(a.project, a.id)).length + ' tài khoản') : 'Chưa có dữ liệu';
 }
@@ -3227,8 +3235,8 @@ function sizeAmWrap() {
 window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCardMode() !== window._amModeLast) renderAmTable(); else sizeAmWrap(); } });
 
 // Mặc định dạng bảng; nút ▦ Thẻ / ☰ Bảng để đổi
-function amColsLite() { return LS.get('ao_amcols', window.innerWidth < 700 ? 'lite' : 'full') === 'lite'; }
-function amCardMode() { const v = LS.get('ao_amview', 'auto'); return amLvl !== 'creative' && v === 'cards'; }
+function amColsLite() { return false; }   // luôn hiện đủ cột
+function amCardMode() { const v = LS.get('ao_amview', 'auto'); return false; /* luôn dạng bảng */ }
 function renderAmTable() {
   $('amTable').classList.toggle('cards', amCardMode()); window._amModeLast = amCardMode();
   { const vb = $('amViewBtn'); if (vb) { vb.textContent = amCardMode() ? '☰ Bảng' : '▦ Thẻ'; vb.classList.toggle('hidden', amLvl === 'creative'); }
@@ -4153,13 +4161,15 @@ function switchTab(tab) {
 }
 
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
   if (ds.sel !== undefined) { if (t.checked) selected.add(ds.sel); else selected.delete(ds.sel); renderBulk(); return; }
   if (ds.tab) { closeSheet(); switchTab(ds.tab); return; }
   if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
+  if (ds.accopen !== undefined) { openAccPicker(); return; }
+  if (ds.accpick !== undefined) { toggleAcc(ds.accpick); openAccPicker(); return; }
   if (ds.dup) { openDuplicate([ds.dup]); return; }
   if (ds.dupon) { const x = (window._dupLast || []).find(y => y.id === ds.dupon) || {}; confirmActions([{ action: { kind: 'activate', id: ds.dupon, type: 'adset', name: x.name || ds.dupon }, reason: 'Bật bản sao', acc: x.acc || '' }]); return; }
   if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); return; }
@@ -4259,8 +4269,6 @@ document.addEventListener('input', ev => {
 $('perfSearch').addEventListener('input', e => { perfQuery = e.target.value.trim(); renderPerf(); });
 $('amFilter').addEventListener('change', e => { amFilter = e.target.value; renderAmTable(); });
 $('amLimitSel').value = String(amLimit);
-$('amColsBtn').addEventListener('click', () => { LS.set('ao_amcols', amColsLite() ? 'full' : 'lite'); renderAmTable(); });
-$('amViewBtn').addEventListener('click', () => { LS.set('ao_amview', amCardMode() ? 'table' : 'cards'); renderAmTable(); });
 $('amLimitSel').addEventListener('change', e => { amLimit = parseInt(e.target.value) || 50; LS.set('ao_limit', amLimit); renderAmTable(); });
 $('amCmp').checked = amCompare;
 $('amCmp').addEventListener('change', e => { amCompare = e.target.checked; LS.set('ao_cmp', amCompare); renderPerf(); });
