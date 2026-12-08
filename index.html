@@ -445,6 +445,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
       <div class="seg" id="focusSeg" style="min-width:210px"><button data-focus="today" class="on">Hôm nay</button><button data-focus="yesterday">Hôm qua</button></div>
       <span id="focusNote" class="xs muted" style="text-align:right"></span>
     </div>
+    <div id="adNote"></div>
     <div id="healthCard"></div>
     <div id="anomalyBox"></div>
     <div id="budgetHistoryBox"></div>
@@ -1945,6 +1946,41 @@ function loadProjectIfNeeded() {
     (currentProject !== 'ALL' && !D.accounts.some(a => a.project === currentProject));
   if (need) fetchAll(true);
 }
+// Số liệu cấp QUẢNG CÁO (nặng nhất) chỉ tải khi bạn mở tab Quảng cáo / Creative hoặc bấm "Tải ngay"
+let adLoading = false;
+function adScopeAccs() { return D && D.accounts ? D.accounts.filter(a => inScope(a.project, a.id)) : []; }
+function adsLoaded() { const L = adScopeAccs(); return !!L.length && L.every(a => D.adFetched && D.adFetched[a.id]); }
+function ensureAds() {
+  if (!D || adLoading || isFetching) return;
+  const now = Date.now();
+  if (adScopeAccs().some(a => !(D.adAt && D.adAt[a.id] && now - D.adAt[a.id] < 10 * 60e3) && !(D.adTry && D.adTry[a.id] && now - D.adTry[a.id] < 2 * 60e3))) loadAdLevel(false);
+}
+async function loadAdLevel(manual) {
+  if (!D || adLoading || isFetching) return;
+  const rlLeft = Math.ceil(((LS.get('ao_rl', 0) || 0) - Date.now()) / 60e3);
+  if (rlLeft > 0) { if (manual) toast('Meta đang giới hạn gọi API. Thử lại sau khoảng ' + rlLeft + ' phút.', 'err', 5000); return; }
+  const now = Date.now();
+  const accs = adScopeAccs().filter(a => manual || !(D.adAt && D.adAt[a.id] && now - D.adAt[a.id] < 10 * 60e3));
+  if (!accs.length) return;
+  const mine = D; adLoading = true; accs.forEach(a => { D.adTry = D.adTry || {}; D.adTry[a.id] = now; });
+  setStatus('loading', 'quảng cáo…'); renderAll();
+  const A = { ads: {}, insAd: {}, f7ad: {} }, ok = [];
+  try {
+    await runPool(accs, 2, async acc => {
+      try { await fetchAccountAds(acc, D.days, D, A); ok.push(acc.id); }
+      catch (e) { D.errors = (D.errors || []).filter(x => !x.startsWith(acc.name + ' (quảng cáo)')).concat(acc.name + ' (quảng cáo): ' + e.message); }
+    });
+    if (D === mine) {
+      const set = new Set(ok);
+      Object.keys(D.ads).forEach(id => { if (set.has(D.ads[id].accId)) delete D.ads[id]; });
+      Object.assign(D.ads, A.ads);
+      Object.keys(A.insAd).forEach(id => { const o = D.ins.ad[id]; if (o) { Object.assign(o.d, A.insAd[id].d); Object.keys(A.insAd[id]).forEach(k => { if (k !== 'd') o[k] = A.insAd[id][k]; }); } else D.ins.ad[id] = A.insAd[id]; });
+      Object.assign(D.f7.ad, A.f7ad);
+      D.adFetched = D.adFetched || {}; D.adAt = D.adAt || {}; ok.forEach(id => { D.adFetched[id] = Date.now(); D.adAt[id] = Date.now(); });
+      saveCache(D);
+    }
+  } finally { adLoading = false; setStatus(demoMode ? 'demo' : 'live'); renderAll(); }
+}
 async function bootFromCache() {
   LS.del('ao_cache'); // dọn bản cũ trong localStorage (hay bị đầy, ghi không được)
   if (demoMode || D) return;
@@ -1971,11 +2007,13 @@ async function runPool(items, n, fn) {
 // Giai đoạn 1: chiến dịch + nhóm QC + số liệu nhóm → đủ để hiện tab Việc cần làm & bảng chiến dịch/nhóm
 async function fetchAccountCore(acc, days, store) {
   const proj = acc.project, ev = S.events[proj] || 'complete_registration';
-  const [camps, adsets, insAs] = await Promise.all([
+  const [camps, adsets, insAs, f7a] = await Promise.all([
     gget(acc.id + '/campaigns', { effective_status: '["ACTIVE"]', fields: 'id,name,daily_budget,lifetime_budget,objective,bid_strategy', limit: 500 }).catch(() => []),
     gget(acc.id + '/adsets', { effective_status: '["ACTIVE"]', fields: 'id,name,daily_budget,lifetime_budget,bid_strategy,learning_stage_info,campaign{id,name,daily_budget,lifetime_budget,objective}', limit: 500 }),
-    insChunks(acc.id, { level: 'adset', fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values' }, days, 3)
+    insChunks(acc.id, { level: 'adset', fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values' }, days, 3),
+    gget(acc.id + '/insights', { level: 'adset', date_preset: 'last_7d', fields: 'adset_id,reach,frequency', limit: 500 }).catch(() => [])
   ]);
+  (f7a || []).forEach(it => { store.f7.adset[it.adset_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
   const base = { accId: acc.id, accName: acc.name, project: proj };
   (camps || []).forEach(c => { store.campaigns[c.id] = Object.assign({}, base, { id: c.id, name: c.name, active: true, on: true, objective: c.objective || '', daily_budget: c.daily_budget ? parseFloat(c.daily_budget) : 0, lifetime_budget: c.lifetime_budget ? parseFloat(c.lifetime_budget) : 0 }); });
   (adsets || []).forEach(a => {
@@ -2000,10 +2038,9 @@ async function fetchAccountCore(acc, days, store) {
 // Giai đoạn 2 (chạy ngầm): quảng cáo, số liệu cấp quảng cáo, tần suất → tab Creative, creative mệt, đề xuất cấp QC
 async function fetchAccountAds(acc, days, store, A) {
   const proj = acc.project, ev = S.events[proj] || 'complete_registration';
-  const [ads, insAd, f7as, f7ad] = await Promise.all([
+  const [ads, insAd, f7ad] = await Promise.all([
     gget(acc.id + '/ads', { effective_status: '["ACTIVE","PENDING_REVIEW","DISAPPROVED","WITH_ISSUES","IN_PROCESS","PREAPPROVED"]', fields: 'id,name,adset_id,campaign_id,effective_status,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}', limit: 500 }),
     insChunks(acc.id, { level: 'ad', fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions' }, days, 3),
-    gget(acc.id + '/insights', { level: 'adset', date_preset: 'last_7d', fields: 'adset_id,reach,frequency', limit: 500 }).catch(() => []),
     gget(acc.id + '/insights', { level: 'ad', date_preset: 'last_7d', fields: 'ad_id,reach,frequency', limit: 500 }).catch(() => [])
   ]);
   const base = { accId: acc.id, accName: acc.name, project: proj };
@@ -2032,7 +2069,6 @@ async function fetchAccountAds(acc, days, store, A) {
     });
     if (tcDirty) { const ks = Object.keys(TC); if (ks.length > 800) ks.sort((a, b) => TC[a].ts - TC[b].ts).slice(0, ks.length - 800).forEach(k => delete TC[k]); try { LS.set('ao_thumbs', TC); } catch (e) {} }
   }
-  (f7as || []).forEach(it => { A.f7as[it.adset_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
   (f7ad || []).forEach(it => { A.f7ad[it.ad_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
 }
 
@@ -2053,14 +2089,13 @@ async function fetchAll(auto) {
     if (!target.length) { setStatus(demoMode ? 'demo' : 'live'); return; }
     const days = [...Array(15).keys()].map(vnDay); // hôm nay + 14 ngày để so sánh 7N với 7N trước
     const prev = D && D.days && D.days[0] === days[0] && !!D.demo === !!demoMode ? D : null;
-    const store = { override: {}, fetchedAt: Date.now(), days, demo: demoMode, accounts: [], adsets: {}, campaigns: {}, ins: { adset: {}, ad: prev ? prev.ins.ad : {} }, ads: prev ? prev.ads : {}, f7: prev ? prev.f7 : { adset: {}, ad: {} }, accFetched: Object.assign({}, prev && prev.accFetched), errors: [], adsReady: false };
+    const store = { override: {}, fetchedAt: Date.now(), days, demo: demoMode, accounts: [], adsets: {}, campaigns: {}, ins: { adset: {}, ad: prev ? prev.ins.ad : {} }, ads: prev ? prev.ads : {}, f7: prev ? { adset: Object.assign({}, prev.f7.adset), ad: prev.f7.ad } : { adset: {}, ad: {} }, accFetched: Object.assign({}, prev && prev.accFetched), errors: [], adsReady: false };
     // --- giai đoạn 1 ---
     // tài khoản nào xong giai đoạn 1 thì bắt đầu ngay giai đoạn 2 của tài khoản đó (song song)
-    let done = 0; const A = { ads: {}, insAd: {}, f7as: {}, f7ad: {} }; const adJobs = [];
+    let done = 0;
     await runPool(target, 6, async acc => {
       try {
         await fetchAccountCore(acc, days, store); store.accFetched[acc.id] = Date.now();
-        adJobs.push(fetchAccountAds(acc, days, store, A).catch(e => { store.errors.push(acc.name + ' (quảng cáo): ' + e.message); if (e.code === 190) throw e; }));
       } catch (e) { store.errors.push(acc.name + ': ' + e.message); if (e.code === 190) throw e; }
       done++; setStatus('loading', done + '/' + target.length + ' TK');
     });
@@ -2074,16 +2109,9 @@ async function fetchAll(auto) {
       Object.keys(prev.ins.adset || {}).forEach(id => { if (prev.ins.adset[id].accId === acc.id) store.ins.adset[id] = prev.ins.adset[id]; });
     });
     if (carried) store.errors.push('đang hiện dữ liệu lần tải trước cho ' + carried + ' tài khoản bị lỗi');
+    store.adFetched = Object.assign({}, prev && prev.adFetched); store.adAt = {}; store.adTry = {};
     D = store; Object.keys(RANGE_STATE).forEach(kk => delete RANGE_STATE[kk]);
-    renderAll();                          // hiện số liệu chiến dịch/nhóm ngay
-    setStatus('loading', 'quảng cáo…');   // phần quảng cáo vẫn đang chạy ngầm
-    await Promise.all(adJobs);
-    store.ads = A.ads; store.ins.ad = A.insAd; store.f7 = { adset: A.f7as, ad: A.f7ad }; store.adsReady = true;
-    if (prev && failed.size) {
-      Object.keys(prev.ads || {}).forEach(id => { if (failed.has(prev.ads[id].accId) && !store.ads[id]) store.ads[id] = prev.ads[id]; });
-      Object.keys(prev.ins.ad || {}).forEach(id => { if (failed.has(prev.ins.ad[id].accId) && !store.ins.ad[id]) store.ins.ad[id] = prev.ins.ad[id]; });
-      ['adset', 'ad'].forEach(k => Object.keys((prev.f7 || {})[k] || {}).forEach(id => { if (!store.f7[k][id]) store.f7[k][id] = prev.f7[k][id]; }));
-    }
+    store.adsReady = true;
     saveCache(store);
     setStatus(demoMode ? 'demo' : 'live');
   } catch (e) {
@@ -2594,7 +2622,7 @@ function runEngine() {
           reasons: [`Tần suất 7 ngày ${x.f7.freq.toFixed(1).replace('.', ',')} — nên thay hình/video mới cho mẫu này.`] };
       }
       // Feature 5: Creative decay — CTR hôm nay thấp hơn 40% so với TB 7 ngày (chỉ khi ad data đã load)
-      if (!rec && D.adsReady) {
+      if (!rec && adsLoaded()) {
         const adL = agg(D.ins.ad[x.ad.id], L);
         if (adL.imp >= 3000 && adL.ctrL > 0 && x.t.imp >= 500 && x.t.ctrL < adL.ctrL * 0.6) {
           rec = { type: 'watch', title: '📉 CREATIVE SUY GIẢM', badge: `CTR hôm nay thấp hơn TB 7 ngày ${Math.round((1 - x.t.ctrL / adL.ctrL) * 100)}%`, impact: x.t.s,
@@ -2974,6 +3002,7 @@ function renderNoToken() {
 
 // ---------- TAB VIỆC CẦN LÀM ----------
 function renderTodo() {
+  { const n = $('adNote'); if (n) n.innerHTML = D && !adsLoaded() ? `<div class="banner warn" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="grow sm">${adLoading ? '<span class="spin" style="display:inline-block">⟳</span> Đang tải số liệu cấp quảng cáo…' : 'Đề xuất cấp quảng cáo (tắt mẫu, bão hoà, creative suy giảm) chỉ có sau khi tải số liệu quảng cáo.'}</span>${adLoading ? '' : '<button class="btn p" data-act="loadAds">Tải ngay</button>'}</div>` : ''; }
   if (!D) { if ($('planBox')) $('planBox').innerHTML = ''; if ($('fatigueBox')) $('fatigueBox').innerHTML = ''; }
   if (!D) { if (!getToken() && !demoMode) renderNoToken(); else { $('healthCard').innerHTML = '<div class="card empty">Đang tải số liệu từ Meta…</div>'; } return; }
   const today = focusDay === 'today';
@@ -3369,6 +3398,7 @@ window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCar
 function amColsLite() { return false; }   // luôn hiện đủ cột
 function amCardMode() { const v = LS.get('ao_amview', 'auto'); return false; /* luôn dạng bảng */ }
 function renderAmTable() {
+  if (amLvl === 'ad' || amLvl === 'creative') ensureAds();
   $('amTable').classList.toggle('cards', amCardMode()); window._amModeLast = amCardMode();
   { const vb = $('amViewBtn'); if (vb) { vb.textContent = amCardMode() ? '☰ Bảng' : '▦ Thẻ'; vb.classList.toggle('hidden', amLvl === 'creative'); }
     const cb = $('amColsBtn'); if (cb) { cb.textContent = 'Cột: ' + (amColsLite() ? 'Gọn' : 'Đủ'); cb.classList.toggle('hidden', amCardMode()); } }
@@ -4588,7 +4618,8 @@ document.addEventListener('click', ev => {
     confirmActions([recItem(r, a)]); return;
   }
   switch (ds.act) {
-    case 'refresh': if (currentProject === 'TIK') fetchTik(); else fetchAll(); break;
+    case 'refresh': if (currentProject === 'TIK') fetchTik(); else { fetchAll(); } break;
+    case 'loadAds': loadAdLevel(true); break;
     case 'openLook': openLook(); break;
     case 'tikToSettings': switchTab('set'); break;
     case 'tikDemo': TIK.demo = true; TIK.data = null; TIK.err = ''; if (currentProject !== 'TIK') { currentProject = 'TIK'; LS.set('ao_project', 'TIK'); } closeSheet(); renderAll(); fetchTik(); if (currentTab === 'set') switchTab('todo'); break;
