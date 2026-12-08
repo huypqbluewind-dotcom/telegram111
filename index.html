@@ -1809,18 +1809,23 @@ function openAccPicker() {
     return;
   }
   const sel = new Set(accSelList()), allOn = !sel.size;
-  const row = (id, name, on, sub) => `<button class="bbrow" data-accpick="${esc(id)}" style="width:100%;text-align:left;align-items:center;gap:10px;cursor:pointer"><span style="font-size:18px;width:22px">${on ? '☑' : '☐'}</span><span class="sm b grow" style="min-width:0">${esc(name)}</span>${sub ? '<span class="xs muted">' + esc(sub) + '</span>' : ''}</button>`;
+  const row = (id, name, on, sub) => `<button data-accpick="${esc(id)}" style="display:flex;width:100%;text-align:left;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border);cursor:pointer"><span style="font-size:20px;width:24px;flex:none;line-height:1">${on ? '☑' : '☐'}</span><span class="sm b" style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(name)}</span>${sub ? '<span class="xs muted" style="flex:none">' + esc(sub) + '</span>' : ''}</button>`;
   openSheet(`<div class="grab"></div><div class="b lg">Tài khoản hiển thị · ${esc(currentProject)}</div>
     <p class="hint">Chọn tài khoản muốn xem. Số liệu, gợi ý và bảng sẽ chỉ tính các tài khoản đã chọn.</p>
     <div style="max-height:50vh;overflow:auto">${row('', 'Tất cả tài khoản', allOn, list.length + ' TK')}${list.map(a => row(a.id, a.name, allOn || sel.has(a.id), (a.id || '').replace('act_', '').slice(-6))).join('')}</div>
     <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="closeSheet">Xong</button></div>`);
 }
 function toggleAcc(id) {
+  const allIds = D ? D.accounts.filter(a => a.project === currentProject).map(a => a.id) : [];
   let cur = accSelList().slice();
   if (!id) cur = [];
-  else { const i = cur.indexOf(id); if (i >= 0) cur.splice(i, 1); else cur.push(id); }
-  const all = D ? D.accounts.filter(a => a.project === currentProject).length : 0;
-  if (all && cur.length >= all) cur = [];
+  else {
+    if (!cur.length) cur = allIds.slice();   // đang "tất cả": bỏ tick 1 TK = giữ lại các TK còn lại
+    const i = cur.indexOf(id);
+    if (i >= 0) { if (cur.length === 1) { toast('Cần giữ ít nhất một tài khoản', 'err'); return; } cur.splice(i, 1); }
+    else cur.push(id);
+  }
+  if (allIds.length && cur.length >= allIds.length) cur = [];
   accSel[currentProject] = cur; LS.set('ao_accsel', accSel);
   selected.clear(); amSel.campaign.clear(); amSel.adset.clear(); amSel.ad.clear();
   renderAll();
