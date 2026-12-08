@@ -1950,24 +1950,30 @@ function loadProjectIfNeeded() {
 let adLoading = false;
 function adScopeAccs() { return D && D.accounts ? D.accounts.filter(a => inScope(a.project, a.id)) : []; }
 function adsLoaded() { const L = adScopeAccs(); return !!L.length && L.every(a => D.adFetched && D.adFetched[a.id]); }
-function ensureAds() {
+// full = true: cần đủ 15 ngày + cả quảng cáo đã tắt (tab Quảng cáo/Creative); full = false: bản nhẹ cho "Việc cần làm" (11 ngày, chỉ quảng cáo đang chạy)
+function adNeed(a, full, now) {
+  const tk = a.id + (full ? ':f' : ':l'); if (D.adTry && D.adTry[tk] && now - D.adTry[tk] < 2 * 60e3) return false;
+  const fresh = D.adAt && D.adAt[a.id] && now - D.adAt[a.id] < 10 * 60e3;
+  return !fresh || (full && !(D.adFull && D.adFull[a.id]));
+}
+function ensureAds(full) {
   if (!D || adLoading || isFetching) return;
   const now = Date.now();
-  if (adScopeAccs().some(a => !(D.adAt && D.adAt[a.id] && now - D.adAt[a.id] < 10 * 60e3) && !(D.adTry && D.adTry[a.id] && now - D.adTry[a.id] < 2 * 60e3))) loadAdLevel(false);
+  if (adScopeAccs().some(a => adNeed(a, full, now))) loadAdLevel(false, full);
 }
-async function loadAdLevel(manual) {
+async function loadAdLevel(manual, full) {
   if (!D || adLoading || isFetching) return;
   const rlLeft = Math.ceil(((LS.get('ao_rl', 0) || 0) - Date.now()) / 60e3);
   if (rlLeft > 0) { if (manual) toast('Meta đang giới hạn gọi API. Thử lại sau khoảng ' + rlLeft + ' phút.', 'err', 5000); return; }
   const now = Date.now();
-  const accs = adScopeAccs().filter(a => manual || !(D.adAt && D.adAt[a.id] && now - D.adAt[a.id] < 10 * 60e3));
+  const accs = adScopeAccs().filter(a => manual || adNeed(a, full, now));
   if (!accs.length) return;
-  const mine = D; adLoading = true; accs.forEach(a => { D.adTry = D.adTry || {}; D.adTry[a.id] = now; });
+  const mine = D; adLoading = true; D.adTry = D.adTry || {}; accs.forEach(a => { D.adTry[a.id + (full ? ':f' : ':l')] = now; });
   setStatus('loading', 'quảng cáo…'); renderAll();
   const A = { ads: {}, insAd: {}, f7ad: {} }, ok = [];
   try {
     await runPool(accs, 2, async acc => {
-      try { await fetchAccountAds(acc, D.days, D, A); ok.push(acc.id); }
+      try { await fetchAccountAds(acc, D.days, D, A, !full); ok.push(acc.id); }
       catch (e) { D.errors = (D.errors || []).filter(x => !x.startsWith(acc.name + ' (quảng cáo)')).concat(acc.name + ' (quảng cáo): ' + e.message); }
     });
     if (D === mine) {
@@ -1976,7 +1982,8 @@ async function loadAdLevel(manual) {
       Object.assign(D.ads, A.ads);
       Object.keys(A.insAd).forEach(id => { const o = D.ins.ad[id]; if (o) { Object.assign(o.d, A.insAd[id].d); Object.keys(A.insAd[id]).forEach(k => { if (k !== 'd') o[k] = A.insAd[id][k]; }); } else D.ins.ad[id] = A.insAd[id]; });
       Object.assign(D.f7.ad, A.f7ad);
-      D.adFetched = D.adFetched || {}; D.adAt = D.adAt || {}; ok.forEach(id => { D.adFetched[id] = Date.now(); D.adAt[id] = Date.now(); });
+      D.adFetched = D.adFetched || {}; D.adAt = D.adAt || {}; D.adFull = D.adFull || {};
+      ok.forEach(id => { D.adFetched[id] = Date.now(); D.adAt[id] = Date.now(); if (full) D.adFull[id] = true; });
       saveCache(D);
     }
   } finally { adLoading = false; setStatus(demoMode ? 'demo' : 'live'); renderAll(); }
@@ -2036,11 +2043,11 @@ async function fetchAccountCore(acc, days, store) {
   store.accounts.push(acc);
 }
 // Giai đoạn 2 (chạy ngầm): quảng cáo, số liệu cấp quảng cáo, tần suất → tab Creative, creative mệt, đề xuất cấp QC
-async function fetchAccountAds(acc, days, store, A) {
+async function fetchAccountAds(acc, days, store, A, light) {
   const proj = acc.project, ev = S.events[proj] || 'complete_registration';
   const [ads, insAd, f7ad] = await Promise.all([
     gget(acc.id + '/ads', { effective_status: '["ACTIVE","PENDING_REVIEW","DISAPPROVED","WITH_ISSUES","IN_PROCESS","PREAPPROVED"]', fields: 'id,name,adset_id,campaign_id,effective_status,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}', limit: 500 }),
-    insChunks(acc.id, { level: 'ad', fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions' }, days, 3),
+    insChunks(acc.id, Object.assign({ level: 'ad', fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions' }, light ? { filtering: JSON.stringify([{ field: 'ad.effective_status', operator: 'IN', value: ['ACTIVE'] }]) } : {}), light ? days.slice(0, 11) : days, 3),
     gget(acc.id + '/insights', { level: 'ad', date_preset: 'last_7d', fields: 'ad_id,reach,frequency', limit: 500 }).catch(() => [])
   ]);
   const base = { accId: acc.id, accName: acc.name, project: proj };
@@ -2054,7 +2061,7 @@ async function fetchAccountAds(acc, days, store, A) {
     e.d[it.date_start] = parseRow(it, evForCampaign(it.campaign_id, ev, store.campaigns));
   });
   // Quảng cáo đã tắt/lưu trữ không nằm trong danh sách "ads" ở trên → bù ảnh thumbnail theo ID (mỗi lần 50 ID)
-  if (!demoMode) {
+  if (!demoMode && !light) {
     const TC = LS.get('ao_thumbs', {}) || {}, nowT = Date.now(); let tcDirty = false;
     Object.keys(A.insAd).forEach(id => { const t = TC[id]; if (!A.ads[id] && t && nowT - t.ts < 12 * 3600e3 && A.insAd[id].accId === acc.id) Object.assign(A.insAd[id], t.v); });
     const miss = Object.keys(A.insAd).filter(id => !A.ads[id] && !A.insAd[id].thumb && !(TC[id] && nowT - TC[id].ts < 12 * 3600e3) && A.insAd[id].accId === acc.id).slice(0, 150);
@@ -3002,7 +3009,8 @@ function renderNoToken() {
 
 // ---------- TAB VIỆC CẦN LÀM ----------
 function renderTodo() {
-  { const n = $('adNote'); if (n) n.innerHTML = D && !adsLoaded() ? `<div class="banner warn" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="grow sm">${adLoading ? '<span class="spin" style="display:inline-block">⟳</span> Đang tải số liệu cấp quảng cáo…' : 'Đề xuất cấp quảng cáo (tắt mẫu, bão hoà, creative suy giảm) chỉ có sau khi tải số liệu quảng cáo.'}</span>${adLoading ? '' : '<button class="btn p" data-act="loadAds">Tải ngay</button>'}</div>` : ''; }
+  if (D) ensureAds(false);
+  { const n = $('adNote'); if (n) n.innerHTML = D && !adsLoaded() ? `<div class="banner warn" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="grow sm">${adLoading ? '<span class="spin" style="display:inline-block">⟳</span> Đang tải số liệu cấp quảng cáo…' : 'Chưa tải được số liệu cấp quảng cáo nên chưa có đề xuất tắt mẫu / bão hoà / creative suy giảm.'}</span>${adLoading ? '' : '<button class="btn p" data-act="loadAds">Tải ngay</button>'}</div>` : ''; }
   if (!D) { if ($('planBox')) $('planBox').innerHTML = ''; if ($('fatigueBox')) $('fatigueBox').innerHTML = ''; }
   if (!D) { if (!getToken() && !demoMode) renderNoToken(); else { $('healthCard').innerHTML = '<div class="card empty">Đang tải số liệu từ Meta…</div>'; } return; }
   const today = focusDay === 'today';
@@ -3398,7 +3406,7 @@ window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCar
 function amColsLite() { return false; }   // luôn hiện đủ cột
 function amCardMode() { const v = LS.get('ao_amview', 'auto'); return false; /* luôn dạng bảng */ }
 function renderAmTable() {
-  if (amLvl === 'ad' || amLvl === 'creative') ensureAds();
+  if (amLvl === 'ad' || amLvl === 'creative') ensureAds(true);
   $('amTable').classList.toggle('cards', amCardMode()); window._amModeLast = amCardMode();
   { const vb = $('amViewBtn'); if (vb) { vb.textContent = amCardMode() ? '☰ Bảng' : '▦ Thẻ'; vb.classList.toggle('hidden', amLvl === 'creative'); }
     const cb = $('amColsBtn'); if (cb) { cb.textContent = 'Cột: ' + (amColsLite() ? 'Gọn' : 'Đủ'); cb.classList.toggle('hidden', amCardMode()); } }
@@ -4619,7 +4627,7 @@ document.addEventListener('click', ev => {
   }
   switch (ds.act) {
     case 'refresh': if (currentProject === 'TIK') fetchTik(); else { fetchAll(); } break;
-    case 'loadAds': loadAdLevel(true); break;
+    case 'loadAds': loadAdLevel(true, false); break;
     case 'openLook': openLook(); break;
     case 'tikToSettings': switchTab('set'); break;
     case 'tikDemo': TIK.demo = true; TIK.data = null; TIK.err = ''; if (currentProject !== 'TIK') { currentProject = 'TIK'; LS.set('ao_project', 'TIK'); } closeSheet(); renderAll(); fetchTik(); if (currentTab === 'set') switchTab('todo'); break;
