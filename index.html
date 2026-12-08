@@ -3011,6 +3011,7 @@ function recCard(r) {
 
 function renderBulk() {
   const bar = $('bulkBar'), inn = $('bulkIn');
+  if (currentTab === 'perf') { bar.classList.add('hidden'); return; }   // đã bỏ thanh thao tác hàng loạt ở Quản lý QC
   if (currentTab === 'perf' && D) {
     const rows = amSelectedRows();
     if (!rows.length) { bar.classList.add('hidden'); return; }
