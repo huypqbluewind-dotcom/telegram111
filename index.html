@@ -1936,6 +1936,15 @@ const IDB = {
 function saveCache(d) { if (d && !d.demo) IDB.set('ao_cache', d); }
 function clearCache() { IDB.del('ao_cache'); LS.del('ao_cache'); }
 // Mở app: hiện ngay số liệu đã lưu trong ngày (nếu có) rồi mới tải mới ngầm
+// Vào dự án nào thì mới gọi tài khoản của dự án đó (chưa có dữ liệu hoặc cũ hơn 5 phút)
+function loadProjectIfNeeded() {
+  if (demoMode || isFetching || currentProject === 'TIK' || !getToken()) return;
+  const fresh = D && D.accFetched ? D.accFetched : {};
+  const need = !D || !D.accounts || D.accounts.length === 0 ||
+    (currentProject === 'ALL' ? D.accounts : D.accounts.filter(a => a.project === currentProject)).some(a => !fresh[a.id] || Date.now() - fresh[a.id] > 5 * 60e3) ||
+    (currentProject !== 'ALL' && !D.accounts.some(a => a.project === currentProject));
+  if (need) fetchAll(true);
+}
 async function bootFromCache() {
   LS.del('ao_cache'); // dọn bản cũ trong localStorage (hay bị đầy, ghi không được)
   if (demoMode || D) return;
@@ -2028,7 +2037,7 @@ async function fetchAccountAds(acc, days, store, A) {
 }
 
 async function fetchAll(auto) {
-  if (isFetching) return;
+  if (isFetching || currentProject === 'TIK') return;
   const rlLeft = Math.ceil(((LS.get('ao_rl', 0) || 0) - Date.now()) / 60e3);
   if (!demoMode && rlLeft > 0 && D) { if (auto !== true) toast('Meta đang giới hạn gọi API. Thử lại sau khoảng ' + rlLeft + ' phút để khỏi bị khóa lâu hơn.', 'err', 5000); return; }
   const token = getToken();
@@ -2037,27 +2046,30 @@ async function fetchAll(auto) {
   setStatus('loading');
   try {
     const accs = await gget('me/adaccounts', { fields: 'id,name,account_status,currency,timezone_name', limit: 200 });
-    const target = accs.map(a => Object.assign({}, a, { project: projectOf(a.name) })).filter(a => a.project && (a.account_status == null || a.account_status === 1 || a.account_status === 3 || a.account_status === 9));
-    if (!target.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT / Seleen.');
+    const allT = accs.map(a => Object.assign({}, a, { project: projectOf(a.name) })).filter(a => a.project && (a.account_status == null || a.account_status === 1 || a.account_status === 3 || a.account_status === 9));
+    if (!allT.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT / Seleen.');
+    // chỉ gọi các tài khoản của dự án đang xem (Tất cả dự án = gọi hết); dự án khác giữ dữ liệu đã có
+    const target = demoMode || currentProject === 'ALL' ? allT : allT.filter(a => a.project === currentProject);
+    if (!target.length) { setStatus(demoMode ? 'demo' : 'live'); return; }
     const days = [...Array(15).keys()].map(vnDay); // hôm nay + 14 ngày để so sánh 7N với 7N trước
     const prev = D && D.days && D.days[0] === days[0] && !!D.demo === !!demoMode ? D : null;
-    const store = { override: {}, fetchedAt: Date.now(), days, demo: demoMode, accounts: [], adsets: {}, campaigns: {}, ins: { adset: {}, ad: prev ? prev.ins.ad : {} }, ads: prev ? prev.ads : {}, f7: prev ? prev.f7 : { adset: {}, ad: {} }, errors: [], adsReady: false };
+    const store = { override: {}, fetchedAt: Date.now(), days, demo: demoMode, accounts: [], adsets: {}, campaigns: {}, ins: { adset: {}, ad: prev ? prev.ins.ad : {} }, ads: prev ? prev.ads : {}, f7: prev ? prev.f7 : { adset: {}, ad: {} }, accFetched: Object.assign({}, prev && prev.accFetched), errors: [], adsReady: false };
     // --- giai đoạn 1 ---
     // tài khoản nào xong giai đoạn 1 thì bắt đầu ngay giai đoạn 2 của tài khoản đó (song song)
     let done = 0; const A = { ads: {}, insAd: {}, f7as: {}, f7ad: {} }; const adJobs = [];
     await runPool(target, 6, async acc => {
       try {
-        await fetchAccountCore(acc, days, store);
+        await fetchAccountCore(acc, days, store); store.accFetched[acc.id] = Date.now();
         adJobs.push(fetchAccountAds(acc, days, store, A).catch(e => { store.errors.push(acc.name + ' (quảng cáo): ' + e.message); if (e.code === 190) throw e; }));
       } catch (e) { store.errors.push(acc.name + ': ' + e.message); if (e.code === 190) throw e; }
       done++; setStatus('loading', done + '/' + target.length + ' TK');
     });
     // tài khoản lỗi (vd bị Meta giới hạn) → giữ lại dữ liệu lần tải trước thay vì để trống
     const failed = new Set(); let carried = 0;
-    if (prev) target.forEach(acc => {
+    if (prev) allT.forEach(acc => {
       if (store.accounts.some(x => x.id === acc.id)) return;
       const pa = (prev.accounts || []).find(x => x.id === acc.id); if (!pa) return;
-      failed.add(acc.id); carried++; store.accounts.push(pa);
+      failed.add(acc.id); if (target.some(t => t.id === acc.id)) carried++; store.accounts.push(pa);
       ['adsets', 'campaigns'].forEach(k => Object.keys(prev[k] || {}).forEach(id => { if (prev[k][id].accId === acc.id) store[k][id] = prev[k][id]; }));
       Object.keys(prev.ins.adset || {}).forEach(id => { if (prev.ins.adset[id].accId === acc.id) store.ins.adset[id] = prev.ins.adset[id]; });
     });
@@ -4232,7 +4244,7 @@ function saveSettings() {
   S.confirm = $('confIn') ? $('confIn').checked : S.confirm;
   LS.set('ao_settings', S);
   toast('✓ Đã lưu cài đặt', 'ok');
-  if (JSON.stringify([S.events, S.attribution, S.excluded]) !== old) fetchAll(); else renderAll();
+  if (JSON.stringify([S.events, S.attribution, S.excluded]) !== old) { if (D) D.accFetched = {}; fetchAll(); } else renderAll();
 }
 
 // ---------- BÁO CÁO TEXT ----------
@@ -4541,7 +4553,7 @@ document.addEventListener('click', ev => {
   if (ds.accpick !== undefined) { toggleAcc(ds.accpick); openAccPicker(); return; }
   if (ds.dup) { openDuplicate([ds.dup]); return; }
   if (ds.dupon) { const x = (window._dupLast || []).find(y => y.id === ds.dupon) || {}; confirmActions([{ action: { kind: 'activate', id: ds.dupon, type: 'adset', name: x.name || ds.dupon }, reason: 'Bật bản sao', acc: x.acc || '' }]); return; }
-  if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); return; }
+  if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); loadProjectIfNeeded(); return; }
   if (ds.focus) { focusDay = ds.focus; selected.clear(); renderAll(); return; }
   if (ds.filter) { recFilter = recFilter === ds.filter ? 'all' : ds.filter; renderTodo(); return; }
   if (ds.recsort) { recSort = ds.recsort; renderTodo(); return; }
