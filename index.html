@@ -268,20 +268,29 @@ span.dt{display:inline}
 .fchip{display:inline-flex;align-items:center;gap:6px;background:rgba(24,119,242,.15);border:1px solid rgba(24,119,242,.45);color:#bcd6ff;border-radius:99px;padding:4px 10px;font-size:12px;font-weight:600}
 .fchip button{color:#bcd6ff;font-size:13px;padding:0}
 @media(max-width:600px){
-  table.am th.nm,table.am td.nm{min-width:190px;max-width:220px}
-  table.am th,table.am td{padding:8px 6px}
-  .amname{gap:5px}
-  /* hide checkbox & thumbnail inside table rows on mobile to give name more room */
-  table.am td.nm .amname .chk{display:none}
+  table.am{font-size:13.5px}
+  table.am th.nm,table.am td.nm{min-width:158px;max-width:176px}
+  table.am th,table.am td{padding:10px 8px}
+  table.am thead th{font-size:11.5px;padding:9px 8px}
+  table.am td b{font-size:14px}
+  table.am td .xs{font-size:10.5px}
+  .amname{gap:6px}
   table.am td.nm .amname .thumb{display:none}
-  /* make name text show 2 lines so it's readable */
-  .amname a,.amname .lk{-webkit-line-clamp:2!important;font-size:13px}
+  table.am td.nm .amname .chk{width:19px!important;height:19px!important;flex:none}
+  /* tên rõ hơn: 2 dòng, đậm */
+  .amname a,.amname .lk{-webkit-line-clamp:2!important;font-size:13.5px;font-weight:700;line-height:1.3}
+  table.am td.nm .amname .s{font-size:10.5px;margin-top:3px;line-height:1.5}
+  table.am td.nm .amname .s .lnk{font-size:11.5px!important;padding:2px 0!important}
+  /* cột phụ ẩn ở chế độ Gọn */
+  table.am.lite [data-c=imp],table.am.lite [data-c=lc],table.am.lite [data-c=cpc],table.am.lite [data-c=cpm],table.am.lite [data-c=cr]{display:none}
+  .amhint{display:block}
   .amtabs .long{display:none}
-  .sw{width:30px;height:18px}.sw::after{width:14px;height:14px}.sw.on::after{transform:translateX(12px)}
+  .sw{width:36px;height:22px}.sw::after{width:18px;height:18px}.sw.on::after{transform:translateX(14px)}
   /* quick-date presets: wrap to second line on mobile */
   .qdbar{padding:6px 0 2px}
 }
-@media(max-width:380px){table.am th.nm,table.am td.nm{min-width:160px;max-width:190px}}
+.amhint{display:none;font-size:11px;color:var(--muted-foreground);margin:4px 2px 6px}
+@media(max-width:380px){table.am th.nm,table.am td.nm{min-width:142px;max-width:156px}}
 @media(min-width:601px){.amtabs .short{display:none}}
 body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
 
@@ -419,6 +428,7 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
         <option value="10">10 hàng</option><option value="20">20 hàng</option><option value="30">30 hàng</option><option value="50">50 hàng</option><option value="100">100 hàng</option><option value="200">200 hàng</option>
       </select>
       <label class="row xs b" style="gap:6px;white-space:nowrap;padding:0 4px"><input type="checkbox" id="amCmp" class="chk" style="width:16px;height:16px" checked> So sánh kỳ trước</label>
+      <button id="amColsBtn" class="btn" style="white-space:nowrap" title="Ẩn bớt cột phụ cho dễ xem">Cột: Gọn</button>
       <button id="amViewBtn" class="btn" style="white-space:nowrap" title="Đổi giữa dạng thẻ và dạng bảng">▦ Thẻ</button>
     </div>
     <div id="amChips" class="row wrapf" style="gap:6px;margin:0 0 8px"></div>
@@ -429,7 +439,8 @@ body.wide .wrap,body.wide .nav .in,body.wide .bulk .in{max-width:1400px}
       <button class="btn xs" data-act="copyTSV">📋 Copy dán Google Sheet</button>
       <button class="btn xs" data-act="openHW">🕐 Giờ & Thứ</button>
     </div>
-    <div id="amTable" class="amwrap"></div>
+    <div class="amhint">← Vuốt ngang để xem thêm chỉ số · cột tên luôn cố định →</div>
+  <div id="amTable" class="amwrap"></div>
     <div class="xs muted" style="margin:8px 2px">Bấm <b>tên</b> để xem cấp bên trong · bấm <b>📊 Chi tiết</b> để xem 4 mốc thời gian · bấm <b>ngân sách</b> để sửa · kéo ngang để xem thêm cột.</div>
   </section>
 
@@ -3215,11 +3226,13 @@ function sizeAmWrap() {
 }
 window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCardMode() !== window._amModeLast) renderAmTable(); else sizeAmWrap(); } });
 
-// Điện thoại (<700px) mặc định xem dạng thẻ; nút ▦/☰ để đổi
-function amCardMode() { const v = LS.get('ao_amview', 'auto'); return amLvl !== 'creative' && (v === 'cards' || (v === 'auto' && window.innerWidth < 700)); }
+// Mặc định dạng bảng; nút ▦ Thẻ / ☰ Bảng để đổi
+function amColsLite() { return LS.get('ao_amcols', window.innerWidth < 700 ? 'lite' : 'full') === 'lite'; }
+function amCardMode() { const v = LS.get('ao_amview', 'auto'); return amLvl !== 'creative' && v === 'cards'; }
 function renderAmTable() {
   $('amTable').classList.toggle('cards', amCardMode()); window._amModeLast = amCardMode();
-  { const vb = $('amViewBtn'); if (vb) { vb.textContent = amCardMode() ? '☰ Bảng' : '▦ Thẻ'; vb.classList.toggle('hidden', amLvl === 'creative'); } }
+  { const vb = $('amViewBtn'); if (vb) { vb.textContent = amCardMode() ? '☰ Bảng' : '▦ Thẻ'; vb.classList.toggle('hidden', amLvl === 'creative'); }
+    const cb = $('amColsBtn'); if (cb) { cb.textContent = 'Cột: ' + (amColsLite() ? 'Gọn' : 'Đủ'); cb.classList.toggle('hidden', amCardMode()); } }
   $('crNote').classList.toggle('hidden', amLvl !== 'creative'); $('amFilter').classList.toggle('hidden', amLvl === 'creative');
   if (amLvl === 'creative') { renderCreativeTable(); return; }
   const allRows = amRows(amLvl);
@@ -3268,6 +3281,7 @@ function renderAmTable() {
     <td></td><td></td><td>${t.r ? nf.format(t.r) : '—'}${T_(t.r, 'r', 'up', true)}</td>${SALES ? `<td>${t.rv ? vnd(t.rv) : '—'}${T_(t.rv, 'rv', 'up', true)}</td><td><b>${t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${T_(t.roas, 'roas', 'up', t.s && tp.s)}</td>` : ''}<td>${t.r ? vnd(t.cpr) : '—'}${T_(t.cpr, 'cpr', 'down', t.r && tp.r)}</td>${SALES ? `<td>${t.r && t.rv ? vnd(t.aov) : '—'}${T_(t.aov, 'aov', 'up', t.r && tp.r)}</td>` : ''}<td>${vnd(t.s)}${T_(t.s, 's', 'n', true)}</td><td>${nf.format(t.imp)}${T_(t.imp, 'imp', 'n', true)}</td><td>${nf.format(t.lc)}${T_(t.lc, 'lc', 'up', true)}</td><td>${t.imp ? pct(t.ctrL) : '—'}${T_(t.ctrL, 'ctrL', 'up', t.imp)}</td><td>${t.lc ? vnd(t.cpc) : '—'}${T_(t.cpc, 'cpc', 'down', t.lc)}</td><td>${t.imp ? vnd(t.cpm) : '—'}${T_(t.cpm, 'cpm', 'down', t.imp)}</td><td>${t.lc ? pct(t.cr) : '—'}${T_(t.cr, 'cr', 'up', t.lc && tp.lc)}</td></tr></tfoot></table>`;
   const wrap = $('amTable'); const sx = wrap.scrollLeft, sy = wrap.scrollTop;
   wrap.innerHTML = h; wrap.scrollLeft = sx; wrap.scrollTop = sy;
+  { const tb = wrap.querySelector('table.am'); if (tb) { tb.classList.toggle('lite', amColsLite()); tb.querySelectorAll('tr').forEach(tr => { const cs = tr.children; if (cs.length === cols.length + 1) cols.forEach((cc, i) => cs[i + 1].setAttribute('data-c', cc[0])); }); } }
   sizeAmWrap();
   window._amRows = allRows;
   renderPaceSum();
@@ -4245,6 +4259,7 @@ document.addEventListener('input', ev => {
 $('perfSearch').addEventListener('input', e => { perfQuery = e.target.value.trim(); renderPerf(); });
 $('amFilter').addEventListener('change', e => { amFilter = e.target.value; renderAmTable(); });
 $('amLimitSel').value = String(amLimit);
+$('amColsBtn').addEventListener('click', () => { LS.set('ao_amcols', amColsLite() ? 'full' : 'lite'); renderAmTable(); });
 $('amViewBtn').addEventListener('click', () => { LS.set('ao_amview', amCardMode() ? 'table' : 'cards'); renderAmTable(); });
 $('amLimitSel').addEventListener('change', e => { amLimit = parseInt(e.target.value) || 50; LS.set('ao_limit', amLimit); renderAmTable(); });
 $('amCmp').checked = amCompare;
