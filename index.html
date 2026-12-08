@@ -2006,6 +2006,18 @@ async function fetchAccountAds(acc, days, store, A) {
     const e = A.insAd[id] || (A.insAd[id] = Object.assign({}, base, { id, name: it.ad_name, adsetId: it.adset_id, campaignId: it.campaign_id, campaignName: it.campaign_name, d: {} }));
     e.d[it.date_start] = parseRow(it, evForCampaign(it.campaign_id, ev, store.campaigns));
   });
+  // Quảng cáo đã tắt/lưu trữ không nằm trong danh sách "ads" ở trên → bù ảnh thumbnail theo ID (mỗi lần 50 ID)
+  if (!demoMode) {
+    const miss = Object.keys(A.insAd).filter(id => !A.ads[id] && !A.insAd[id].thumb && A.insAd[id].accId === acc.id);
+    const chunks = []; for (let i = 0; i < miss.length; i += 50) chunks.push(miss.slice(i, i + 50));
+    await runPool(chunks, 3, async ch => {
+      try {
+        const r = await gget('', { ids: ch.join(','), fields: 'id,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}' });
+        ch.forEach(id => { const cr = (r[id] || {}).creative; if (!cr) return; const e = A.insAd[id];
+          e.thumb = cr.thumbnail_url || ''; e.story = cr.effective_object_story_id || ''; e.ig = cr.instagram_permalink_url || ''; e.crid = cr.id || ''; e.video = cr.video_id || ''; e.otype = cr.object_type || ''; });
+      } catch (e) { /* bù ảnh là phần phụ: lỗi thì bỏ qua, bảng vẫn hiện bình thường */ }
+    });
+  }
   (f7as || []).forEach(it => { A.f7as[it.adset_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
   (f7ad || []).forEach(it => { A.f7ad[it.ad_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
 }
@@ -3217,7 +3229,7 @@ function amRows(lvl) {
       }
       const m = agg(src[id], dates);
       const parent = lvl === 'adset' ? (meta.campaignName || (D.campaigns[meta.campaignId] || {}).name || '') : ((D.adsets[meta.adsetId] || D.ins.adset[meta.adsetId] || {}).name || '');
-      push(id, meta, m, { sub: parent, thumb: (live[id] || {}).thumb || '', story: (live[id] || {}).story || '', pm: aggKeys(src[id], prevKeys(), prevF()) });
+      push(id, meta, m, { sub: parent, thumb: (live[id] || {}).thumb || (src[id] || {}).thumb || '', story: (live[id] || {}).story || (src[id] || {}).story || '', pm: aggKeys(src[id], prevKeys(), prevF()) });
     });
   }
   const q = perfQuery.toLowerCase();
@@ -3627,8 +3639,9 @@ function creativeGroups() {
     g.accs.add(meta.accName);
     addInto(g.m, m); addInto(g.pm, pm);
     if (on) g.on++;
-    if (live && live.thumb && !g.thumb) g.thumb = live.thumb;
-    if (live && live.story && !g.story) g.story = live.story;
+    const tb = (live && live.thumb) || (ins && ins.thumb) || '', st = (live && live.story) || (ins && ins.story) || '';
+    if (tb && !g.thumb) g.thumb = tb;
+    if (st && !g.story) g.story = st;
     if (key.startsWith('v:') || m.v3 > 0 || (live && live.otype === 'VIDEO')) g.video = true;
     if (m.s > g.topS) { g.topS = m.s; g.name = meta.name || id; }
   });
