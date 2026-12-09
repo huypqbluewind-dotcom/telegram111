@@ -2104,10 +2104,7 @@ function updateAccInfo(list) {
 function computeAccAlerts() {
   const out = [];
   Object.values(accInfo).forEach(x => {
-    if ([1, 201, 101, 202].includes(x.status)) {
-      if (x.cap > 0 && x.spent >= x.cap * 0.95) out.push({ id: x.id, level: 'warn', key: x.id + ':cap', name: x.name, project: x.project, text: 'sắp chạm hạn mức chi tiêu (' + vnd(x.spent) + ' / ' + vnd(x.cap) + ')' });
-      return;
-    }
+    if ([1, 201, 101, 202].includes(x.status)) return;
     const rs = x.reason && ACC_RS[x.reason] ? ' — lý do: ' + ACC_RS[x.reason] : x.reason ? ' — mã lý do ' + x.reason : '';
     out.push({ id: x.id, level: 'err', key: x.id + ':' + x.status, name: x.name, project: x.project, text: (ACC_ST[x.status] || ('trạng thái ' + x.status)) + rs });
   });
