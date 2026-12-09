@@ -387,6 +387,12 @@ html[data-theme=light] .rec li,html[data-theme=light] .anomaly-card .areason{col
 html[data-theme=light] .anomaly-card .areason{background:rgba(15,23,42,.03)}
 html[data-theme=light] .done,html[data-theme=light] .bdtips li.good,html[data-theme=light] .arbadge{color:#047857}
 html[data-theme=light] .banner.err,html[data-theme=light] .bdtips li.bad{color:#b91c1c}
+html[data-theme=light] .banner.warn{color:#78350f;background:rgba(217,119,6,.13);border-color:rgba(180,83,9,.4)}
+html[data-theme=light] .banner.info{color:#1e3a8a;background:rgba(37,99,235,.09);border-color:rgba(37,99,235,.35)}
+html[data-theme=light] .banner b{color:inherit} html[data-theme=light] .banner .lnk{color:inherit;text-decoration:underline}
+html[data-theme=light] .banner.err{background:rgba(220,38,38,.09);border-color:rgba(220,38,38,.4)}
+html[data-theme=light] .pace.cap .pl{color:#6d28d9}
+html[data-theme=light] table.am thead th.sorted,html[data-theme=light] table.am thead th .ar{color:#1d4ed8}
 html[data-theme=light] .sd.n,html[data-theme=light] .dl i{background:#94a3b8}
 html[data-theme=light] .tip{background:#ffffff;box-shadow:0 6px 18px rgba(15,23,42,.18)}
 html[data-theme=light] .nav{background:rgba(255,255,255,.96)}
@@ -3573,7 +3579,7 @@ function renderPaceSum() {
   if (!n.slow && !n.fast) { box.innerHTML = amFilter.startsWith('pace') ? '<button data-pacef="clear" style="color:var(--muted-foreground)">✕ Bỏ lọc tiến độ</button>' : ''; return; }
   box.innerHTML = `<span class="xs muted" style="align-self:center">⏱ Tiến độ hôm nay (${Math.round(expectedFrac() * 100)}% ngày):</span>`
     + (n.slow ? `<button data-pacef="pace_slow" class="${amFilter === 'pace_slow' ? 'on' : ''}" style="color:var(--cut)">${n.slow} tiêu chậm</button>` : '')
-    + (n.fast ? `<button data-pacef="pace_fast" class="${amFilter === 'pace_fast' ? 'on' : ''}" style="color:#93c5fd">${n.fast} tiêu nhanh / chạm trần</button>` : '')
+    + (n.fast ? `<button data-pacef="pace_fast" class="${amFilter === 'pace_fast' ? 'on' : ''}" style="color:var(--blue)">${n.fast} tiêu nhanh / chạm trần</button>` : '')
     + (amFilter.startsWith('pace') ? '<button data-pacef="clear" style="color:var(--muted-foreground)">✕ Bỏ lọc</button>' : '');
 }
 
