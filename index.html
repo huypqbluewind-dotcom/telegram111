@@ -445,6 +445,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
       <div class="seg" id="focusSeg" style="min-width:210px"><button data-focus="today" class="on">Hôm nay</button><button data-focus="yesterday">Hôm qua</button></div>
       <span id="focusNote" class="xs muted" style="text-align:right"></span>
     </div>
+    <div id="accNote"></div>
     <div id="adNote"></div>
     <div id="healthCard"></div>
     <div id="anomalyBox"></div>
@@ -2079,6 +2080,46 @@ async function fetchAccountAds(acc, days, store, A, light) {
   (f7ad || []).forEach(it => { A.f7ad[it.ad_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
 }
 
+// ---------- TRẠNG THÁI & SỐ DƯ TÀI KHOẢN (lấy chung lệnh me/adaccounts, không tốn thêm lệnh) ----------
+const ACC_ST = { 1: 'Hoạt động', 2: 'Bị vô hiệu hóa', 3: 'Lỗi thanh toán (chưa thanh toán)', 7: 'Đang chờ xét duyệt rủi ro', 8: 'Đang chờ thanh toán', 9: 'Trong thời gian ân hạn thanh toán', 100: 'Đang chờ đóng', 101: 'Đã đóng', 201: 'Hoạt động', 202: 'Đã đóng' };
+const ACC_RS = { 1: 'vi phạm chính sách quảng cáo', 2: 'xét duyệt sở hữu trí tuệ', 3: 'rủi ro thanh toán', 5: 'xét duyệt gian lận', 7: 'đóng vĩnh viễn', 8: 'tài khoản đại lý không dùng', 9: 'tài khoản không dùng', 15: 'tài khoản có dấu hiệu bị xâm nhập' };
+let accInfo = LS.get('ao_accinfo', {}) || {}, ACC_ALERTS = [];
+async function fetchAdAccounts() {
+  const base = 'id,name,account_status,currency,timezone_name';
+  try { return await gget('me/adaccounts', { fields: base + ',disable_reason,balance,amount_spent,spend_cap,funding_source_details', limit: 200 }); }
+  catch (e) { if (e.code === 190 || e.code === 17 || e.code === 80004 || e.code === 613 || e.code === 4) throw e; return gget('me/adaccounts', { fields: base, limit: 200 }); }
+}
+function accMoney(a, v) { return Math.round((+v || 0) / (a.cur === 'VND' ? 1 : 100)); }
+function updateAccInfo(list) {
+  const info = {};
+  list.forEach(a => {
+    const f = a.funding_source_details || {};
+    const x = { id: a.id, name: a.name, project: a.project, status: +a.account_status || 0, reason: a.disable_reason || 0, cur: a.currency || 'VND', fund: f.display_string || '' };
+    x.owed = accMoney(x, a.balance); x.spent = accMoney(x, a.amount_spent); x.cap = accMoney(x, a.spend_cap);
+    info[a.id] = x;
+  });
+  accInfo = info; try { LS.set('ao_accinfo', info); } catch (e) {}
+  computeAccAlerts();
+}
+function computeAccAlerts() {
+  const out = [];
+  Object.values(accInfo).forEach(x => {
+    if ([1, 201, 101, 202].includes(x.status)) {
+      if (x.cap > 0 && x.spent >= x.cap * 0.95) out.push({ id: x.id, level: 'warn', key: x.id + ':cap', name: x.name, project: x.project, text: 'sắp chạm hạn mức chi tiêu (' + vnd(x.spent) + ' / ' + vnd(x.cap) + ')' });
+      return;
+    }
+    const rs = x.reason && ACC_RS[x.reason] ? ' — lý do: ' + ACC_RS[x.reason] : x.reason ? ' — mã lý do ' + x.reason : '';
+    out.push({ id: x.id, level: 'err', key: x.id + ':' + x.status, name: x.name, project: x.project, text: (ACC_ST[x.status] || ('trạng thái ' + x.status)) + rs });
+  });
+  ACC_ALERTS = out;
+  // báo 1 lần khi có cảnh báo MỚI (nhớ lại để không báo lặp mỗi lần làm mới)
+  const seen = LS.get('ao_alerted', {}) || {}, fresh = out.filter(a => !seen[a.key]);
+  const keep = {}; out.forEach(a => { keep[a.key] = 1; }); LS.set('ao_alerted', keep);
+  if (fresh.length && !demoMode) {
+    const msg = '⚠️ Tài khoản quảng cáo có vấn đề:\n' + fresh.map(a => '• ' + a.name + ': ' + a.text).join('\n');
+    try { const tg = window.Telegram && window.Telegram.WebApp; if (tg && tg.showAlert) tg.showAlert(msg); else toast(msg, 'err', 8000); } catch (e) { toast(msg, 'err', 8000); }
+  }
+}
 async function fetchAll(auto) {
   if (isFetching || currentProject === 'TIK') return;
   const rlLeft = Math.ceil(((LS.get('ao_rl', 0) || 0) - Date.now()) / 60e3);
@@ -2088,8 +2129,10 @@ async function fetchAll(auto) {
   isFetching = true; lastError = '';
   setStatus('loading');
   try {
-    const accs = await gget('me/adaccounts', { fields: 'id,name,account_status,currency,timezone_name', limit: 200 });
-    const allT = accs.map(a => Object.assign({}, a, { project: projectOf(a.name) })).filter(a => a.project && (a.account_status == null || a.account_status === 1 || a.account_status === 3 || a.account_status === 9));
+    const accs = await fetchAdAccounts();
+    const allP = accs.map(a => Object.assign({}, a, { project: projectOf(a.name) })).filter(a => a.project);
+    if (!demoMode) updateAccInfo(allP);
+    const allT = allP.filter(a => a.account_status == null || a.account_status === 1 || a.account_status === 3 || a.account_status === 9);
     if (!allT.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT / Seleen.');
     // chỉ gọi các tài khoản của dự án đang xem (Tất cả dự án = gọi hết); dự án khác giữ dữ liệu đã có
     const target = demoMode || currentProject === 'ALL' ? allT : allT.filter(a => a.project === currentProject);
@@ -2988,6 +3031,7 @@ function renderAll() {
 
 function renderBanner() {
   const b = $('globalBanner'); let h = '';
+  if (!demoMode && ACC_ALERTS.length) h += ACC_ALERTS.map(a => `<div class="banner ${a.level === 'err' ? 'err' : 'warn'}" style="margin-bottom:10px">${a.level === 'err' ? '🚨' : '⚠️'} <b>${esc(a.name)}</b> (${esc(a.project)}): ${esc(a.text)}</div>`).join('');
   if (lastError) h += `<div class="banner err" style="margin-bottom:12px"><b>Không tải được dữ liệu:</b> ${esc(lastError)}${D ? '<br><span class="xs">Đang hiển thị số liệu lưu lúc ' + dateTimeVN(D.fetchedAt) + '.</span>' : ''}<div class="acts"><button class="btn p" data-tab="set">🔑 Mở Cài đặt</button><button class="btn" data-act="refresh">Thử lại</button></div></div>`;
   if (D && D.errors && D.errors.length) h += `<div class="banner warn" style="margin-bottom:12px">Một số tài khoản lỗi: ${esc(D.errors.slice(0, 3).join(' · '))}</div>`;
   if (D && D.demo) h += `<div class="banner warn" style="margin-bottom:12px">⚠️ Đang xem <b>DỮ LIỆU MẪU</b> để làm quen app. Lệnh không gửi lên Meta. <button class="lnk" data-act="exitDemo" style="padding:0">Thoát chế độ thử</button></div>`;
@@ -3010,6 +3054,13 @@ function renderNoToken() {
 // ---------- TAB VIỆC CẦN LÀM ----------
 function renderTodo() {
   if (D) ensureAds(false);
+  { const n = $('accNote'); if (n) {
+    const L = demoMode ? [] : Object.values(accInfo).filter(x => (currentProject === 'ALL' || x.project === currentProject) && x.status !== 101 && x.status !== 202);
+    n.innerHTML = L.length ? `<div class="card" style="padding:8px 12px;margin-bottom:10px"><div class="xs muted b" style="margin-bottom:2px">💰 Tài khoản & số dư</div>${L.map(x => {
+      const okS = [1, 201].includes(x.status), left = x.cap > 0 ? x.cap - x.spent : 0;
+      const bits = [x.fund ? esc(x.fund) : '', x.owed > 0 ? 'Chờ thanh toán ' + vnd(x.owed) : '', x.cap > 0 ? 'Hạn mức còn ' + vnd(Math.max(0, left)) : ''].filter(Boolean).join(' · ');
+      return `<div class="bbrow" style="align-items:flex-start"><div class="sm b" style="min-width:0">${okS ? '🟢' : '🔴'} ${esc(x.name)}${okS ? '' : '<div class="bad xs">' + esc(ACC_ST[x.status] || 'trạng thái ' + x.status) + '</div>'}</div><div class="xs num" style="text-align:right;min-width:0">${bits || '<span class="muted">—</span>'}</div></div>`; }).join('')}</div>` : '';
+  } }
   { const n = $('adNote'); if (n) n.innerHTML = D && !adsLoaded() ? `<div class="banner warn" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="grow sm">${adLoading ? '<span class="spin" style="display:inline-block">⟳</span> Đang tải số liệu cấp quảng cáo…' : 'Chưa tải được số liệu cấp quảng cáo nên chưa có đề xuất tắt mẫu / bão hoà / creative suy giảm.'}</span>${adLoading ? '' : '<button class="btn p" data-act="loadAds">Tải ngay</button>'}</div>` : ''; }
   if (!D) { if ($('planBox')) $('planBox').innerHTML = ''; if ($('fatigueBox')) $('fatigueBox').innerHTML = ''; }
   if (!D) { if (!getToken() && !demoMode) renderNoToken(); else { $('healthCard').innerHTML = '<div class="card empty">Đang tải số liệu từ Meta…</div>'; } return; }
