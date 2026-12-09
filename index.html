@@ -901,7 +901,7 @@ let lastError = '';
 const EXT = { stamp: '', daily: null, dailyState: '', dailyErr: '', hourly: null, hourlyState: '', hourlyErr: '', tz: [] };
 const CAMP_FIELDS = 'campaign_id,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values';
 const GMT7 = ['Asia/Ho_Chi_Minh', 'Asia/Saigon', 'Asia/Bangkok', 'Asia/Jakarta', 'Asia/Phnom_Penh', 'Asia/Vientiane'];
-function extStamp() { return D ? D.fetchedAt + '|' + S.attribution + '|' + JSON.stringify(S.events) + '|' + (D.demo ? 1 : 0) : ''; }
+function extStamp() { return D ? vnDay(0) + '|' + S.attribution + '|' + JSON.stringify(S.events) + '|' + (D.demo ? 1 : 0) : ''; }
 function extReset() { const st = extStamp(); if (EXT.stamp !== st) { EXT.stamp = st; EXT.daily = EXT.hourly = null; EXT.dailyState = EXT.hourlyState = ''; EXT.dailyErr = EXT.hourlyErr = ''; EXT.tz = []; } }
 function extRange() { const t = vnDay(0), m1 = t.slice(0, 8) + '01', a = addDays(t, -28); return [m1 < a ? m1 : a, t]; }
 async function eachAccount(fn) {
@@ -1641,6 +1641,7 @@ function hwSeries() {
 }
 function drawHW() {
   const box = $('hwBox'); if (!box) return;
+  const shEl = $('sheet'), keepTop = shEl ? shEl.scrollTop : 0;   // giữ vị trí cuộn khi đổi tab, không bị nhảy lên đầu
   const st = HW.view === 'hour' ? EXT.hourlyState : EXT.dailyState, err = HW.view === 'hour' ? EXT.hourlyErr : EXT.dailyErr;
   const sr = hwSeries();
   let body;
@@ -1650,6 +1651,7 @@ function drawHW() {
     <div class="seg" style="margin-top:10px"><button data-hwv="hour" class="${HW.view === 'hour' ? 'on' : ''}">Theo giờ</button><button data-hwv="wd" class="${HW.view === 'wd' ? 'on' : ''}">Theo thứ</button></div>
     <div class="seg" style="margin-top:6px">${[['cpr', 'CPR'], ['r', 'Kết quả'], ['s', 'Chi tiêu'], ['ctrL', 'CTR']].map(([kk, l]) => `<button data-hwm="${kk}" class="${HW.met === kk ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${body}<div class="acts" style="margin-top:12px"><button class="btn grow" data-act="closeSheet">Đóng</button></div>`;
+  if (shEl) shEl.scrollTop = keepTop;
   box.querySelectorAll('[data-hwv]').forEach(b => { b.onclick = e => { e.stopPropagation(); HW.view = b.dataset.hwv; drawHW(); }; });
   box.querySelectorAll('[data-hwm]').forEach(b => { b.onclick = e => { e.stopPropagation(); HW.met = b.dataset.hwm; drawHW(); }; });
 }
