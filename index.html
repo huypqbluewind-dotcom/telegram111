@@ -3913,14 +3913,74 @@ function renderBreakdown(box, data, dim, K) {
     <tr><td><b>Tổng</b></td><td class="xs">${k(tot.s)}</td><td><b>${tot.r}</b></td><td><b>${tot.r ? k(tot.cpr) : '—'}</b></td><td>${pct(tot.ctrL, 1)}</td></tr></table>
     <div class="xs faint" style="margin-top:6px">CPR tô xanh khi rẻ hơn trung bình của chính mục này ≥ 15%, đỏ khi đắt hơn ≥ 30%.</div>`;
 }
+// ---------- LỊCH SỬ THAY ĐỔI (Meta activity log) ----------
+const HIST_CACHE = {};
+const HIST_NAME = {
+  update_ad_set_budget: 'Đổi ngân sách nhóm', update_campaign_budget: 'Đổi ngân sách chiến dịch',
+  update_ad_set_run_status: 'Bật/tắt nhóm', update_campaign_run_status: 'Bật/tắt chiến dịch', update_ad_run_status: 'Bật/tắt quảng cáo',
+  update_ad_set_target_spec: 'Đổi đối tượng (target)', update_ad_set_bidding: 'Đổi giá thầu', update_ad_set_bid_strategy: 'Đổi chiến lược giá thầu',
+  update_campaign_bid_strategy: 'Đổi chiến lược giá thầu', update_ad_set_optimization_goal: 'Đổi mục tiêu tối ưu',
+  update_ad_set_name: 'Đổi tên nhóm', update_campaign_name: 'Đổi tên chiến dịch', update_ad_name: 'Đổi tên quảng cáo',
+  update_ad_creative: 'Đổi nội dung quảng cáo', update_ad_set_duration: 'Đổi lịch chạy', update_ad_set_ad_keywords: 'Đổi từ khoá',
+  create_ad_set: 'Tạo nhóm', create_campaign_group: 'Tạo chiến dịch', create_campaign: 'Tạo chiến dịch', create_ad: 'Tạo quảng cáo',
+  delete_ad_set: 'Xoá nhóm', delete_ad: 'Xoá quảng cáo', delete_campaign_group: 'Xoá chiến dịch',
+  ad_review_approved: 'Quảng cáo được duyệt', ad_review_declined: 'Quảng cáo bị từ chối', first_delivery_event: 'Bắt đầu phân phối',
+  update_ad_set_learning_stage_status: 'Đổi trạng thái học', update_campaign_group_spend_cap: 'Đổi giới hạn chi tiêu chiến dịch'
+};
+const HIST_STATUS = { active: 'Bật', paused: 'Tắt', ACTIVE: 'Bật', PAUSED: 'Tắt', campaign_paused: 'Tắt (theo chiến dịch)', deleted: 'Đã xoá', archived: 'Lưu trữ' };
+function histRange(win) {
+  if (win === 'cur') return [PR.since, PR.until];
+  return [vnDay(win === 'l30' ? 29 : 6), vnDay(0)]; // lịch sử: tính cả hôm nay
+}
+async function loadHistory(ent, win) {
+  const [since, until] = histRange(win);
+  const key = ent.id + '|' + since + '|' + until;
+  const c = HIST_CACHE[key]; if (c && Date.now() - c.t < 120e3) return c.v;
+  if (!ent.accId) throw new Error('Không xác định được tài khoản quảng cáo.');
+  const t0 = Math.floor(Date.parse(since + 'T00:00:00+07:00') / 1000), t1 = Math.floor(Date.parse(until + 'T23:59:59+07:00') / 1000);
+  const rows = await gget(ent.accId + '/activities', { fields: 'event_type,translated_event_type,event_time,actor_name,application_name,extra_data,object_id,object_name,object_type', oid: ent.id, add_children: ent.lvl === 'ad' ? 'false' : 'true', since: t0, until: t1, limit: 200 }, 5);
+  const v = (Array.isArray(rows) ? rows : []).sort((a, b) => Date.parse(b.event_time) - Date.parse(a.event_time));
+  HIST_CACHE[key] = { t: Date.now(), v };
+  return v;
+}
+function histVal(v, money) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'object') { if ('new_value' in v && Object.keys(v).length <= 3) return histVal(v.new_value, money); return ''; }
+  if (money && isFinite(+v)) return vnd(+v);
+  return HIST_STATUS[v] || String(v);
+}
+function histChange(it) {
+  let x = it.extra_data; if (!x) return '';
+  if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { return ''; } }
+  if (!x || typeof x !== 'object') return '';
+  const money = /budget|spend_cap|bid/.test(it.event_type || '');
+  let o = x.old_value, n = x.new_value;
+  if (o && typeof o === 'object' && 'old_value' in o && n === undefined) { n = o.new_value; o = o.old_value; }
+  const a = histVal(o, money), b = histVal(n, money);
+  if (a && b && a !== b) { const pc = money && +o > 0 && isFinite(+n) ? ` (${+n >= +o ? '+' : ''}${Math.round((+n / +o - 1) * 100)}%)` : ''; return `${esc(a)} → <b>${esc(b)}</b>${pc}`; }
+  if (b) return '<b>' + esc(b) + '</b>';
+  return '';
+}
+function renderHistory(box, list, win) {
+  const [hs, hu] = histRange(win);
+  if (!list.length) { box.innerHTML = `<div class="empty">Không có thay đổi nào trong ${esc(fmtRange(hs, hu))}.</div><div class="xs faint" style="margin-top:6px">Lấy từ nhật ký hoạt động của Meta — gồm cả thay đổi làm trên Ads Manager, app này và công cụ khác.</div>`; return; }
+  const tf = t => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  box.innerHTML = `<table class="w"><tr><th style="width:84px;text-align:left">Thời gian</th><th style="text-align:left">Thay đổi</th></tr>
+    ${list.map(it => { const ch = histChange(it); const who = [it.actor_name, it.application_name ? 'qua ' + it.application_name : ''].filter(Boolean).join(' · ');
+      return `<tr><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}</div>` : ''}</td></tr>`; }).join('')}
+  </table>
+  <div class="xs faint" style="margin-top:6px">${list.length} thay đổi trong ${esc(fmtRange(hs, hu))} · lấy từ nhật ký hoạt động của Meta, gồm cả thay đổi trên Ads Manager.</div>`;
+}
 function mountBreakdown(ent, K) {
   const host = $('bdHost'); if (!host) return;
-  let win = 'cur', dim = 'age';
+  let win = 'cur', dim = 'hist';
   const draw = async () => {
     host.querySelectorAll('[data-bdwin]').forEach(b => b.classList.toggle('on', b.dataset.bdwin === win));
     host.querySelectorAll('[data-bddim]').forEach(b => b.classList.toggle('on', b.dataset.bddim === dim));
     const box = $('bdBox'); const [bs, bu] = bdRange(win); box.innerHTML = '<div class="empty">Đang tải phân tích ' + esc(fmtRange(bs, bu)) + '…</div>';
-    try { const data = await loadBreakdown(ent, win, dim === 'place' ? 'place' : 'demo'); if ($('bdBox') === box) renderBreakdown(box, data, dim, K); }
+    try {
+      if (dim === 'hist') { const [hs, hu] = histRange(win); box.innerHTML = '<div class="empty">Đang tải lịch sử ' + esc(fmtRange(hs, hu)) + '…</div>'; const list = await loadHistory(ent, win); if ($('bdBox') === box) renderHistory(box, list, win); return; }
+      const data = await loadBreakdown(ent, win, dim === 'place' ? 'place' : 'demo'); if ($('bdBox') === box) renderBreakdown(box, data, dim, K); }
     catch (e) { box.innerHTML = `<div class="empty bad">Không tải được: ${esc(e.message)}</div>`; }
   };
   host.addEventListener('click', ev => {
@@ -4168,13 +4228,13 @@ function openEntity(lvl, id) {
     ${budgetHtml}
     <div id="bdHost" class="card" style="margin-top:12px;background:var(--card2)">
       <div class="row between wrapf" style="gap:8px"><b class="sm">🔍 Phân tích theo</b><div class="seg" style="min-width:230px"><button data-bdwin="cur" class="on">Kỳ đang xem</button><button data-bdwin="l7">7 ngày</button><button data-bdwin="l30">30 ngày</button></div></div>
-      <div class="seg" style="margin-top:8px"><button data-bddim="age" class="on">Độ tuổi</button><button data-bddim="gender">Giới tính</button><button data-bddim="place">Vị trí</button></div>
+      <div class="seg" style="margin-top:8px"><button data-bddim="hist" class="on">Lịch sử</button><button data-bddim="age">Độ tuổi</button><button data-bddim="gender">Giới tính</button><button data-bddim="place">Vị trí</button></div>
       <div id="bdBox" style="margin-top:10px"></div>
     </div>
     <div class="acts" style="margin-top:14px">
       ${e.active ? `<button class="btn kill" id="eToggle">⏸ Tắt ${lvlLbl}</button>` : `<button class="btn scale" id="eToggle">▶ Bật ${lvlLbl}</button>`}
       ${lvl === 'adset' ? '<button class="btn" data-dup="' + esc(e.id) + '">⧉ Nhân bản</button>' : ''}${post}<a class="btn" href="${amUrl}" target="_blank" rel="noopener">Mở Ads Manager</a><button class="btn ghost" data-act="closeSheet">Đóng</button></div>`);
-  mountBreakdown({ id, project: e.project }, K);
+  mountBreakdown({ id, project: e.project, accId: e.accId, lvl }, K);
   $('eToggle').onclick = () => { closeSheet(); confirmActions([{ action: { kind: e.active ? 'pause' : 'activate', id, type: lvl, name: e.name }, reason: 'Thao tác thủ công', acc: e.accName }]); };
   if (e.bt) {
     document.querySelectorAll('[data-bset]').forEach(b => b.onclick = () => { $('bInput').value = b.dataset.bset; });
@@ -4921,6 +4981,10 @@ const DEMO = (() => {
     if (path === 'me/adaccounts') return ACCS.map(a => ({ id: a.id, name: a.name, account_status: 1, currency: 'VND', timezone_name: 'Asia/Ho_Chi_Minh' }));
     const [accId, kind] = path.split('/');
     if (kind === 'insights' && !accId.startsWith('act_') && params.breakdowns) return breakdown(accId, params);
+    if (kind === 'activities') { const now = Date.now(); return [
+      { event_type: 'update_ad_set_budget', event_time: new Date(now - 3 * 3600e3).toISOString(), actor_name: 'Long', application_name: 'Ads Optimizer', extra_data: JSON.stringify({ old_value: 250000, new_value: 300000, currency: 'VND' }), object_name: 'Nhóm demo' },
+      { event_type: 'update_ad_set_target_spec', event_time: new Date(now - 26 * 3600e3).toISOString(), actor_name: 'Huy', object_name: 'Nhóm demo' },
+      { event_type: 'update_ad_run_status', event_time: new Date(now - 50 * 3600e3).toISOString(), actor_name: 'Quang', extra_data: JSON.stringify({ old_value: 'active', new_value: 'paused' }), object_name: 'Video 2 - demo' }]; }
     const ai = ACCS.findIndex(a => a.id === accId);
     const allCamps = CAMPS.filter(c => c.acc === ai);
     const camps = allCamps.filter(c => !c.paused);
