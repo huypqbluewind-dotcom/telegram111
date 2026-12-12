@@ -2960,6 +2960,7 @@ async function runActions(items) {
       if (res.warn) warns.push((a.name || a.id) + ': ' + res.warn);
       if (a.kind === 'duplicate') dupRes.push({ id: res.newId, name: a.name, src: a.src, acc: it.acc || '', accId: a.accId || '', status: (a.opts || {}).status, ads: res.ads, warn: res.warn || '' });
       applyLocal(a);
+      addPendingHist(a);
       const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), kind: a.kind, eid: a.id, type: a.type, name: a.name, acc: it.acc || '', from: a.from || 0, to: a.to || 0, reason: (it.reason || '') + (res.note ? ' · ' + res.note : ''), snap: snapshotOf(a), newId: res.newId || '', demo: demoMode, undone: false };
       log.unshift(entry);
       if (it.recKey) doneMap[it.recKey] = { id: entry.id, label: actionLabel(a), ts: entry.ts };
@@ -2987,6 +2988,9 @@ async function runActions(items) {
   if (!demoMode && ok && items.some(it => it.action.kind === 'duplicate')) setTimeout(() => { if (!isFetching) fetchAll(); }, 1500);   // tải lại để thấy nhóm mới
   selected.clear();
   renderAll();
+  if (ok) refreshAfterChange();
+  // Sửa NS từ sheet chi tiết → mở lại sheet đó để thấy ngay dòng vừa sửa trong Lịch sử
+  const ro = items.find(it => it.reopen); if (ok && ro && !dupRes.length) setTimeout(() => openEntity(ro.reopen[0], ro.reopen[1]), 350);
   if (dupRes.length) openDupResult(dupRes);
 }
 
@@ -3951,6 +3955,32 @@ function renderBreakdown(box, data, dim, K) {
 }
 // ---------- LỊCH SỬ THAY ĐỔI (Meta activity log) ----------
 const HIST_CACHE = {};
+// Thay đổi vừa gửi từ app: hiện ngay trong Lịch sử, chờ Meta ghi vào nhật ký (thường trễ vài giây → vài phút)
+let PENDING_HIST = [];
+function addPendingHist(a) {
+  const lvl = a.type === 'campaign' ? 'campaign' : a.type === 'ad' ? 'ad' : 'ad_set';
+  let event_type, extra_data = '';
+  if (a.kind === 'pause' || a.kind === 'activate') { event_type = 'update_' + lvl + '_run_status'; extra_data = JSON.stringify({ old_value: a.kind === 'pause' ? 'active' : 'paused', new_value: a.kind === 'pause' ? 'paused' : 'active' }); }
+  else if (a.kind === 'budget' || a.kind === 'set_budget' || a.kind === 'budget_change') { if (lvl === 'ad') return; event_type = 'update_' + lvl + '_budget'; extra_data = JSON.stringify({ old_value: a.from || 0, new_value: a.to || 0 }); }
+  else return;
+  PENDING_HIST.unshift({ pending: true, ts: Date.now(), event_time: new Date().toISOString(), event_type, extra_data, object_id: String(a.id), object_name: a.name || '', object_type: lvl.toUpperCase(), campaignId: a.type === 'adset' ? ((D.adsets[a.id] || {}).campaignId || '') : '', actor_name: 'Bạn', application_name: 'Ads Optimizer' });
+}
+function histSig(list) { return (list || []).map(r => r.event_time + r.event_type + (r.pending ? 'p' : '')).join('|'); }
+function mergePending(ent, rows) {
+  const now = Date.now();
+  PENDING_HIST = PENDING_HIST.filter(p => now - p.ts < 15 * 60e3);
+  const mine = PENDING_HIST.filter(p => p.object_id === String(ent.id) || (ent.lvl === 'campaign' && p.campaignId === String(ent.id)));
+  const fresh = mine.filter(p => !rows.some(r => String(r.object_id) === p.object_id && r.event_type === p.event_type && Math.abs(Date.parse(r.event_time) - p.ts) < 10 * 60e3));
+  return fresh.length ? fresh.concat(rows).sort((a, b) => Date.parse(b.event_time) - Date.parse(a.event_time)) : rows;
+}
+// Sau khi app sửa NS/bật-tắt: xoá cache, vẽ lại Lịch sử đang mở, và hỏi lại Meta sau vài giây để thay bản "đang chờ" bằng bản thật
+function refreshAfterChange() {
+  const bust = () => { Object.keys(HIST_CACHE).forEach(k => delete HIST_CACHE[k]); Object.keys(BIMP_CACHE).forEach(k => delete BIMP_CACHE[k]); };
+  bust(); if (window._bdRedraw) window._bdRedraw();
+  [5000, 20000, 60000].forEach(ms => setTimeout(() => { bust(); if (window._bdRedraw) window._bdRedraw(true); }, ms));
+  Object.values(TEAM).forEach(v => { if (v) v.t = 0; });
+  setTimeout(() => refreshTeamActivity(true), 6000);
+}
 const HIST_NAME = {
   update_ad_set_budget: 'Đổi ngân sách nhóm', update_campaign_budget: 'Đổi ngân sách chiến dịch',
   update_ad_set_run_status: 'Bật/tắt nhóm', update_campaign_run_status: 'Bật/tắt chiến dịch', update_ad_run_status: 'Bật/tắt quảng cáo',
@@ -3971,13 +4001,13 @@ function histRange(win) {
 async function loadHistory(ent, win) {
   const [since, until] = histRange(win);
   const key = ent.id + '|' + since + '|' + until;
-  const c = HIST_CACHE[key]; if (c && Date.now() - c.t < 120e3) return c.v;
+  const c = HIST_CACHE[key]; if (c && Date.now() - c.t < 120e3) return mergePending(ent, c.v);
   if (!ent.accId) throw new Error('Không xác định được tài khoản quảng cáo.');
   const t0 = Math.floor(Date.parse(since + 'T00:00:00+07:00') / 1000), t1 = Math.floor(Date.parse(until + 'T23:59:59+07:00') / 1000);
   const rows = await gget(ent.accId + '/activities', { fields: 'event_type,translated_event_type,event_time,actor_name,application_name,extra_data,object_id,object_name,object_type', oid: ent.id, add_children: ent.lvl === 'ad' ? 'false' : 'true', since: t0, until: t1, limit: 200 }, 5);
   const v = (Array.isArray(rows) ? rows : []).sort((a, b) => Date.parse(b.event_time) - Date.parse(a.event_time));
   HIST_CACHE[key] = { t: Date.now(), v };
-  return v;
+  return mergePending(ent, v);
 }
 function histVal(v, money) {
   if (v === null || v === undefined || v === '') return '';
@@ -4010,7 +4040,7 @@ function renderHistory(box, list, win) {
   const tf = t => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   box.innerHTML = `<table class="w"><tr><th style="width:84px;text-align:left">Thời gian</th><th style="text-align:left">Thay đổi</th></tr>
     ${list.map(it => { const ch = histChange(it); const who = [it.actor_name, it.application_name ? 'qua ' + it.application_name : ''].filter(Boolean).join(' · ');
-      return `<tr${BUDGET_EV.has(it.event_type) ? ` data-bts="${Date.parse(it.event_time)}"` : ''}><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}</div>` : ''}${BUDGET_EV.has(it.event_type) ? '<div class="xs bsnap" style="margin-top:3px"></div>' : ''}</td></tr>`; }).join('')}
+      return `<tr${BUDGET_EV.has(it.event_type) ? ` data-bts="${Date.parse(it.event_time)}"` : ''}><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}${it.pending ? ' · <span class="warn">vừa sửa, đang chờ Meta ghi nhận</span>' : ''}</div>` : ''}${BUDGET_EV.has(it.event_type) ? '<div class="xs bsnap" style="margin-top:3px"></div>' : ''}</td></tr>`; }).join('')}
   </table>
   <div class="xs faint" style="margin-top:6px">${list.length} thay đổi trong ${esc(fmtRange(hs, hu))} · lấy từ nhật ký hoạt động của Meta, gồm cả thay đổi trên Ads Manager.</div>`;
 }
@@ -4197,9 +4227,16 @@ function mountBreakdown(ent, K) {
     host.querySelectorAll('[data-bddim]').forEach(b => b.classList.toggle('on', b.dataset.bddim === dim));
     const box = $('bdBox'); const [bs, bu] = bdRange(win); box.innerHTML = '<div class="empty">Đang tải phân tích ' + esc(fmtRange(bs, bu)) + '…</div>';
     try {
-      if (dim === 'hist') { const [hs, hu] = histRange(win); box.innerHTML = '<div class="empty">Đang tải lịch sử ' + esc(fmtRange(hs, hu)) + '…</div>'; const list = await loadHistory(ent, win); if ($('bdBox') === box) { renderHistory(box, list, win); mountBudgetImpact(box, ent, list); } return; }
+      if (dim === 'hist') { const [hs, hu] = histRange(win); box.innerHTML = '<div class="empty">Đang tải lịch sử ' + esc(fmtRange(hs, hu)) + '…</div>'; const list = await loadHistory(ent, win); host._sig = histSig(list); if ($('bdBox') === box) { renderHistory(box, list, win); mountBudgetImpact(box, ent, list); } return; }
       const data = await loadBreakdown(ent, win, dim === 'place' ? 'place' : 'demo'); if ($('bdBox') === box) renderBreakdown(box, data, dim, K); }
     catch (e) { box.innerHTML = `<div class="empty bad">Không tải được: ${esc(e.message)}</div>`; }
+  };
+  // silent = hỏi lại Meta ngầm, chỉ vẽ lại khi danh sách thay đổi (tránh nháy màn hình)
+  window._bdRedraw = async silent => {
+    if (!host.isConnected) { window._bdRedraw = null; return; }
+    if (dim !== 'hist') return;
+    if (!silent) return draw();
+    try { const list = await loadHistory(ent, win); if (host.isConnected && dim === 'hist' && histSig(list) !== host._sig) draw(); } catch (e) { /* thử lại lần sau */ }
   };
   host.addEventListener('click', ev => {
     const b = ev.target.closest('[data-bdwin],[data-bddim]'); if (!b) return;
@@ -4460,7 +4497,7 @@ function openEntity(lvl, id) {
       const v = parseInt(String($('bInput').value).replace(/\D/g, ''));
       if (!v || v < 30000) { toast('Ngân sách tối thiểu 30.000đ/ngày', 'err'); return; }
       closeSheet();
-      confirmActions([{ action: { kind: 'budget', id: e.bt.id, type: e.bt.type, name: e.name, from: e.bt.cur, to: v }, reason: 'Thao tác thủ công', acc: e.accName }]);
+      confirmActions([{ action: { kind: 'budget', id: e.bt.id, type: e.bt.type, name: e.name, from: e.bt.cur, to: v }, reason: 'Thao tác thủ công', acc: e.accName, reopen: [lvl, id] }]);
     };
   }
 }
