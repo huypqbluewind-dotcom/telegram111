@@ -4050,14 +4050,23 @@ function histChange(it) {
   if (b) return '<b>' + esc(b) + '</b>';
   return '';
 }
+// Chỉ hiện 5 thay đổi gần nhất, bấm "Xem thêm" để mở hết (giữ trạng thái khi tự làm mới, reset khi mở nhóm khác)
+const HIST_SHOW = 5; let HIST_EXP = false;
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-histmore]'); if (!b) return;
+  HIST_EXP = !HIST_EXP;
+  const tb = b.previousElementSibling; if (tb) tb.querySelectorAll('tr.hmore').forEach(r => { r.style.display = HIST_EXP ? '' : 'none'; });
+  b.textContent = HIST_EXP ? 'Thu gọn ▲' : 'Xem thêm ' + (tb ? tb.querySelectorAll('tr.hmore').length : '') + ' thay đổi ▼';
+});
 function renderHistory(box, list, win) {
   const [hs, hu] = histRange(win);
   if (!list.length) { box.innerHTML = `<div class="empty">Không có thay đổi nào trong ${esc(fmtRange(hs, hu))}.</div><div class="xs faint" style="margin-top:6px">Lấy từ nhật ký hoạt động của Meta — gồm cả thay đổi làm trên Ads Manager, app này và công cụ khác.</div>`; return; }
   const tf = t => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   box.innerHTML = `<table class="w"><tr><th style="width:84px;text-align:left">Thời gian</th><th style="text-align:left">Thay đổi</th></tr>
-    ${list.map(it => { const ch = histChange(it); const who = [it.actor_name, it.application_name ? 'qua ' + it.application_name : ''].filter(Boolean).join(' · ');
-      return `<tr${BUDGET_EV.has(it.event_type) ? ` data-bts="${Date.parse(it.event_time)}"` : ''}><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}${it.pending ? ' · <span class="warn">vừa sửa, đang chờ Meta ghi nhận</span>' : ''}</div>` : ''}${BUDGET_EV.has(it.event_type) ? '<div class="xs bsnap" style="margin-top:3px"></div>' : ''}</td></tr>`; }).join('')}
+    ${list.map((it, i) => { const ch = histChange(it); const who = [it.actor_name, it.application_name ? 'qua ' + it.application_name : ''].filter(Boolean).join(' · ');
+      return `<tr${i >= HIST_SHOW && !HIST_EXP ? ' class="hmore" style="display:none"' : i >= HIST_SHOW ? ' class="hmore"' : ''}${BUDGET_EV.has(it.event_type) ? ` data-bts="${Date.parse(it.event_time)}"` : ''}><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}${it.pending ? ' · <span class="warn">vừa sửa, đang chờ Meta ghi nhận</span>' : ''}</div>` : ''}${BUDGET_EV.has(it.event_type) ? '<div class="xs bsnap" style="margin-top:3px"></div>' : ''}</td></tr>`; }).join('')}
   </table>
+  ${list.length > HIST_SHOW ? `<button class="btn ghost xs" data-histmore style="margin-top:8px;width:100%">${HIST_EXP ? 'Thu gọn ▲' : 'Xem thêm ' + (list.length - HIST_SHOW) + ' thay đổi ▼'}</button>` : ''}
   <div class="xs faint" style="margin-top:6px">${list.length} thay đổi trong ${esc(fmtRange(hs, hu))} · lấy từ nhật ký hoạt động của Meta, gồm cả thay đổi trên Ads Manager.</div>`;
 }
 // ---------- THAY ĐỔI CỦA CẢ TEAM (nhật ký hoạt động Meta theo tài khoản, 7 ngày) ----------
@@ -4236,6 +4245,7 @@ async function mountBudgetImpact(box, ent, list) {
   } catch (e) { if (host.isConnected) host.innerHTML = head + `<div class="xs bad" style="margin-top:6px">Chưa tải được số liệu theo giờ: ${esc(e.message || '')}</div>`; }
 }
 function mountBreakdown(ent, K) {
+  HIST_EXP = false;
   const host = $('bdHost'); if (!host) return;
   let win = 'l3', dim = 'hist';
   const draw = async () => {
