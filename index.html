@@ -3865,6 +3865,7 @@ const PLACE_NAME = {
 const GENDER_NAME = { male: 'Nam', female: 'Nữ', unknown: 'Không rõ' };
 function bdRange(win) {
   if (win === 'cur') return [PR.since, PR.until];
+  if (win === 'l3') return [vnDay(3), vnDay(1)];
   if (win === 'l30') return [vnDay(30), vnDay(1)];
   return [vnDay(7), vnDay(1)];
 }
@@ -3930,7 +3931,7 @@ const HIST_NAME = {
 const HIST_STATUS = { active: 'Bật', paused: 'Tắt', ACTIVE: 'Bật', PAUSED: 'Tắt', campaign_paused: 'Tắt (theo chiến dịch)', deleted: 'Đã xoá', archived: 'Lưu trữ' };
 function histRange(win) {
   if (win === 'cur') return [PR.since, PR.until];
-  return [vnDay(win === 'l30' ? 29 : 6), vnDay(0)]; // lịch sử: tính cả hôm nay
+  return [vnDay(win === 'l3' ? 3 : win === 'l30' ? 29 : 6), vnDay(0)]; // lịch sử: các ngày trước + cả hôm nay
 }
 async function loadHistory(ent, win) {
   const [since, until] = histRange(win);
@@ -3973,7 +3974,7 @@ function renderHistory(box, list, win) {
 }
 function mountBreakdown(ent, K) {
   const host = $('bdHost'); if (!host) return;
-  let win = 'cur', dim = 'hist';
+  let win = 'l3', dim = 'hist';
   const draw = async () => {
     host.querySelectorAll('[data-bdwin]').forEach(b => b.classList.toggle('on', b.dataset.bdwin === win));
     host.querySelectorAll('[data-bddim]').forEach(b => b.classList.toggle('on', b.dataset.bddim === dim));
@@ -4227,7 +4228,7 @@ function openEntity(lvl, id) {
     <div class="xs muted" style="margin-top:6px">CPR mục tiêu ${K ? vnd(K) : 'chưa đặt'} · xanh ≤ mục tiêu · vàng ≤ ${xf(S.cutX)} · đỏ vượt</div>
     ${budgetHtml}
     <div id="bdHost" class="card" style="margin-top:12px;background:var(--card2)">
-      <div class="row between wrapf" style="gap:8px"><b class="sm">🔍 Phân tích theo</b><div class="seg" style="min-width:230px"><button data-bdwin="cur" class="on">Kỳ đang xem</button><button data-bdwin="l7">7 ngày</button><button data-bdwin="l30">30 ngày</button></div></div>
+      <div class="row between wrapf" style="gap:8px"><b class="sm">🔍 Phân tích theo</b><div class="seg" style="min-width:230px"><button data-bdwin="l3" class="on">3 ngày</button><button data-bdwin="l7">7 ngày</button><button data-bdwin="l30">30 ngày</button></div></div>
       <div class="seg" style="margin-top:8px"><button data-bddim="hist" class="on">Lịch sử</button><button data-bddim="age">Độ tuổi</button><button data-bddim="gender">Giới tính</button><button data-bddim="place">Vị trí</button></div>
       <div id="bdBox" style="margin-top:10px"></div>
     </div>
