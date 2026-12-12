@@ -3664,7 +3664,7 @@ function openBulkBudget() {
       <div class="seg" style="margin-top:10px"><button data-bbm="pct" class="${BB.mode === 'pct' ? 'on' : ''}">Tăng / giảm %</button><button data-bbm="amt" class="${BB.mode === 'amt' ? 'on' : ''}">Đặt cùng 1 mức</button></div>
       ${BB.mode === 'pct' ? `<div class="bbchips" style="margin-top:10px">${[-50, -30, -20, -10, 10, 20, 30, 50].map(chip).join('')}</div>
         <label class="fl">Hoặc nhập % tuỳ ý (âm = giảm)</label><input id="bbPct" class="field num" type="number" step="5" value="${BB.pct}">`
-      : `<label class="fl">Ngân sách ngày mới cho mỗi mục (đ)</label><input id="bbAmt" class="field num" inputmode="numeric" value="${BB.amt || ''}" placeholder="VD: 500000">`}
+      : `<label class="fl">Ngân sách ngày mới cho mỗi mục (đ)</label><input id="bbAmt" class="field num money" inputmode="numeric" value="${dotFmt(BB.amt)}" placeholder="VD: 500.000">`}
       ${bigJump ? '<div class="banner warn" style="margin-top:10px">⚠️ Thay đổi trên 30% một lần dễ làm nhóm quay lại <b>giai đoạn học</b>. Media buyer thường tăng 20–30%/lần, cách nhau 2–3 ngày.</div>' : ''}
       <div class="row between" style="margin-top:12px"><span class="sm muted">Tổng NS ngày</span><span class="sm b num">${vnd(tot0)} → <span class="${tot1 > tot0 ? 'good' : tot1 < tot0 ? 'bad' : ''}">${vnd(tot1)}</span></span></div>
       <div style="margin-top:6px;max-height:38vh;overflow:auto">${list.map(t => `<div class="bbrow"><div class="sm b clamp2">${esc(t.name)}${t.type === 'campaign' && t.via ? ' <span class="rp watch">CBO</span>' : ''}</div><div class="sm num" style="text-align:right;white-space:nowrap">${k(t.cur)} → <b>${k(calc(t))}</b></div>${t.via ? `<div class="xs faint" style="grid-column:1/-1">Chỉnh NS chiến dịch vì nhóm dùng CBO: ${esc(t.via)}</div>` : ''}</div>`).join('')}</div>
@@ -3731,7 +3731,7 @@ function openDuplicate(ids) {
       ${DUP.status !== 'PAUSED' ? '<div class="banner warn" style="margin-top:8px">⚠️ Bản sao chạy ngay dùng cùng tệp đối tượng với bản gốc nên sẽ cạnh tranh nhau trong đấu giá và vào lại giai đoạn học. Nên để <b>Tạm dừng</b>, chỉnh tệp/content rồi mới bật.</div>' : ''}
       ${hasAbo ? `<label class="fl">Ngân sách ngày của bản sao</label>
         <div class="seg"><button data-dupbm="keep" class="${DUP.budMode === 'keep' ? 'on' : ''}">Giữ như bản gốc</button><button data-dupbm="amt" class="${DUP.budMode === 'amt' ? 'on' : ''}">Đặt mức mới</button></div>
-        ${DUP.budMode === 'amt' ? `<input id="dupAmt" class="field num" inputmode="numeric" value="${DUP.budget || ''}" placeholder="VD: 100000" style="margin-top:8px">` : ''}` : ''}
+        ${DUP.budMode === 'amt' ? `<input id="dupAmt" class="field num money" inputmode="numeric" value="${dotFmt(DUP.budget)}" placeholder="VD: 100.000" style="margin-top:8px">` : ''}` : ''}
       ${hasCbo ? '<div class="hint">Nhóm thuộc chiến dịch CBO dùng chung ngân sách của chiến dịch nên không có ngân sách riêng.</div>' : ''}
       ${camps.length > 1 ? `<label class="fl">Chiến dịch đích</label><select id="dupCamp" class="field"><option value="">Giữ nguyên chiến dịch gốc</option>${camps.map(cc => `<option value="${esc(cc.id)}" ${DUP.camp === cc.id ? 'selected' : ''}>${esc(cc.name)}</option>`).join('')}</select>` : ''}
       <label class="fl">Hậu tố tên bản sao</label><input id="dupSfx" class="field" value="${esc(DUP.suffix)}">
@@ -4342,7 +4342,7 @@ function openEntity(lvl, id) {
   if (e.bt) {
     const opts = [-30, -20, 20, 30].map(p => `<button class="btn" data-bset="${Math.max(30000, round1000(e.bt.cur * (1 + p / 100)))}">${p > 0 ? '+' : ''}${p}%</button>`).join('');
     budgetHtml = `<div class="card" style="margin-top:12px;background:var(--card2)"><div class="row between"><b class="sm">Ngân sách ${e.bt.type === 'campaign' ? 'CBO' : 'ngày'}</b><span class="sm num">${vnd(e.bt.cur)}</span></div>
-      <div class="acts">${opts}</div><div class="row" style="margin-top:8px"><input id="bInput" class="field grow num" inputmode="numeric" value="${Math.round(e.bt.cur)}"><button class="btn p" id="bSave">Lưu</button></div>
+      <div class="acts">${opts}</div><div class="row" style="margin-top:8px"><input id="bInput" class="field grow num money" inputmode="numeric" value="${dotFmt(e.bt.cur)}"><button class="btn p" id="bSave">Lưu</button></div>
       <p class="hint">Mẹo: mỗi lần chỉ tăng/giảm tối đa 20–30% để không reset quá trình học.</p></div>`;
   }
   const post = e.story ? `<a class="btn" href="https://facebook.com/${esc(e.story)}" target="_blank" rel="noopener">Xem bài viết</a>` : e.ig ? `<a class="btn" href="${esc(e.ig)}" target="_blank" rel="noopener">Xem bài viết</a>` : '';
@@ -4362,7 +4362,7 @@ function openEntity(lvl, id) {
   mountBreakdown({ id, project: e.project, accId: e.accId, lvl }, K);
   $('eToggle').onclick = () => { closeSheet(); confirmActions([{ action: { kind: e.active ? 'pause' : 'activate', id, type: lvl, name: e.name }, reason: 'Thao tác thủ công', acc: e.accName }]); };
   if (e.bt) {
-    document.querySelectorAll('[data-bset]').forEach(b => b.onclick = () => { $('bInput').value = b.dataset.bset; });
+    document.querySelectorAll('[data-bset]').forEach(b => b.onclick = () => { $('bInput').value = dotFmt(b.dataset.bset); });
     $('bSave').onclick = () => {
       const v = parseInt(String($('bInput').value).replace(/\D/g, ''));
       if (!v || v < 30000) { toast('Ngân sách tối thiểu 30.000đ/ngày', 'err'); return; }
@@ -4469,10 +4469,10 @@ function renderSettings() {
     const t = D ? targetFor(p) : { v: 0 };
     const auto = D ? autoTarget(p) : 0;
     return `<div class="card" style="background:var(--card2);margin-top:10px"><b>${PROJ_NAME[p]}</b>
-      <label class="fl">CPR mục tiêu (đ)</label><input class="field num" inputmode="numeric" data-target="${p}" value="${+S.targets[p] || ''}" placeholder="Để trống = tự động (${auto ? k(auto) : 'chưa đủ dữ liệu'})">
+      <label class="fl">CPR mục tiêu (đ)</label><input class="field num money" inputmode="numeric" data-target="${p}" value="${dotFmt(S.targets[p])}" placeholder="Để trống = tự động (${auto ? k(auto) : 'chưa đủ dữ liệu'})">
       ${isSales(p) ? `<label class="fl">ROAS mục tiêu / hoà vốn (x)</label><input class="field num" inputmode="decimal" data-roas="${p}" value="${+(S.roasTarget || {})[p] || ''}" placeholder="VD: 3 — dưới mức này là lỗ">` : ''}
       <label class="fl">${resultLabel(p)} tính là</label><select class="field" data-event="${p}">${Object.entries(EVENTS).map(([key, v]) => `<option value="${key}" ${S.events[p] === key ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
-      <label class="fl">📅 Ngân sách tháng (đ)</label><input class="field num" inputmode="numeric" data-planb="${p}" value="${planOf(p).b || ''}" placeholder="VD: 300000000 — để trống nếu chưa có">
+      <label class="fl">📅 Ngân sách tháng (đ)</label><input class="field num money" inputmode="numeric" data-planb="${p}" value="${dotFmt(planOf(p).b)}" placeholder="VD: 300.000.000 — để trống nếu chưa có">
       <label class="fl">📅 Số kết quả mục tiêu tháng</label><input class="field num" inputmode="numeric" data-planr="${p}" value="${planOf(p).r || ''}" placeholder="VD: 1500">
       <div class="hint">Đang dùng: ${t.v ? vnd(t.v) + (t.auto ? ' (TB 7 ngày qua)' : ' (bạn đặt)') : 'chưa có'}</div></div>`;
   };
@@ -4734,7 +4734,7 @@ function openTikCampaign(key) {
   window._tikEdit = { key, step: 0 };
   openSheet(`<div class="grab"></div><div class="b lg clamp2">${esc(r.name)}</div><div class="xs muted" style="margin-top:2px">${esc(r.accName)} · ${r.on ? 'Đang bật' : 'Đang tắt'}</div>
     <div class="tkgrid" style="margin-top:10px"><div class="kpi"><div class="xs muted">Chi phí</div><div class="b num">${vnd(r.cost)}</div></div><div class="kpi"><div class="xs muted">Doanh thu gộp</div><div class="b num">${vnd(r.rev)}</div></div><div class="kpi"><div class="xs muted">Đơn · CP/đơn</div><div class="b num">${nf.format(r.orders)} · ${r.orders ? k(r.cpo) : '—'}</div></div><div class="kpi"><div class="xs muted">ROI · mục tiêu</div><div class="b num ${tikRoiCls(r.roi, r.roiT, r.cost)}">${r.cost ? roiF(r.roi) : '—'} · ${r.roiT ? roiF(r.roiT) : '—'}</div></div></div>
-    <label class="fl">Ngân sách (đ)</label><input id="tikBud" class="field num" inputmode="numeric" value="${r.budget || ''}" placeholder="${r.maxB ? 'Đang chạy tối đa — để trống' : ''}">
+    <label class="fl">Ngân sách (đ)</label><input id="tikBud" class="field num money" inputmode="numeric" value="${dotFmt(r.budget)}" placeholder="${r.maxB ? 'Đang chạy tối đa — để trống' : ''}">
     <label class="fl">ROI mục tiêu</label><input id="tikRoi" class="field num" inputmode="decimal" value="${r.roiT || ''}">
     <div id="tikEditMsg" class="hint" style="margin-top:6px"></div>
     <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="tikSave" id="tikSaveBtn">Lưu thay đổi</button><button class="btn grow" data-act="tikToggleSheet">${r.on ? '⏸ Tắt' : '▶ Bật'}</button><button class="btn ghost" data-act="closeSheet">Đóng</button></div>`);
@@ -4916,16 +4916,15 @@ document.addEventListener('click', ev => {
 });
 // Budget input — hiện dấu chấm phân cách hàng nghìn khi nhập
 document.addEventListener('input', ev => {
-  if (!ev.target.classList.contains('budget-inp')) return;
+  if (!ev.target.classList || !(ev.target.classList.contains('budget-inp') || ev.target.classList.contains('money'))) return;
   const raw = ev.target.value.replace(/\./g, '').replace(/[^0-9]/g, '');
   const num = parseInt(raw, 10);
   if (!raw) { ev.target.value = ''; return; }
-  const pos = ev.target.selectionStart;
-  const oldLen = ev.target.value.length;
-  ev.target.value = dotFmt(num);
-  const newLen = ev.target.value.length;
-  const newPos = Math.max(0, pos + (newLen - oldLen));
-  ev.target.setSelectionRange(newPos, newPos);
+  const pos = ev.target.selectionStart || 0;
+  const digitsBefore = ev.target.value.slice(0, pos).replace(/\D/g, '').length;   // giữ con trỏ sau đúng chữ số đang gõ
+  const out = dotFmt(num); ev.target.value = out;
+  let newPos = 0, seen = 0; while (newPos < out.length && seen < digitsBefore) { if (/\d/.test(out[newPos])) seen++; newPos++; }
+  try { ev.target.setSelectionRange(newPos, newPos); } catch (e) { /* trình duyệt không hỗ trợ */ }
 });
 // Campaign search — input cố định, không bị rebuild
 (function() {
