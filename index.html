@@ -511,8 +511,8 @@ html[data-theme=light] .text-slate-600{color:#475569}
 
   <!-- ===================== TAB: NHẬT KÝ ===================== -->
   <section id="v-log" class="hidden">
-    <div class="row between" style="margin:4px 2px 10px"><b>Nhật ký thao tác</b><button class="btn ghost xs" data-act="clearLog">Xoá nhật ký</button></div>
-    <p class="hint" style="margin:0 2px 12px">Mọi lệnh tắt/bật/đổi ngân sách từ app được ghi ở đây, kèm số liệu lúc ra quyết định và số liệu hiện tại để bạn kiểm tra quyết định có đúng không. Có thể hoàn tác.</p>
+    <div class="row between" style="margin:4px 2px 10px"><b>Nhật ký thay đổi</b><button class="btn ghost xs" id="clearLogBtn" data-act="clearLog">Xoá nhật ký</button></div>
+    <p class="hint" id="logHint" style="margin:0 2px 12px">Mọi lệnh tắt/bật/đổi ngân sách từ app được ghi ở đây, kèm số liệu lúc ra quyết định và số liệu hiện tại để bạn kiểm tra quyết định có đúng không. Có thể hoàn tác.</p>
     <div id="logList"></div>
   </section>
 
@@ -1456,8 +1456,7 @@ function renderBudgetHistory() {
   const box = $('budgetHistoryBox'); if (!box) return;
   if (!D) { box.innerHTML = ''; return; }
 
-  const hist = LS.get('ao_budget_history', []);
-  const cooldownMap = LS.get('ao_cooldown', {});
+  const hist = mergedBudgetHistory();
   const now = Date.now();
 
   // Lọc thay đổi trong 7 ngày gần nhất, thuộc project đang xem
@@ -1478,6 +1477,7 @@ function renderBudgetHistory() {
 
   // Tính CPR hiện tại cho từng adset để so với CPR lúc thay đổi
   const enriched = entries.map(h => {
+    if (!h.snapBefore && h.remote && D.ins.adset[h.id]) { const dPrev = new Date(h.ts + 7 * 3600e3 - 864e5).toISOString().slice(0, 10); if (D.days.includes(dPrev)) { const m = agg(D.ins.adset[h.id], [dPrev]); h.snapBefore = { cpr: m.cpr, r: m.r, day: dPrev }; } }
     const hoursAgo = Math.round((now - h.ts) / 3600e3);
     const e = D.ins.adset[h.id];
     const today = focusDay === 'today';
@@ -1546,6 +1546,7 @@ function bhistRow(h) {
       <div><span class="bl">CPR lúc đổi:</span> <span class="bv">${snapCpr}</span> <span class="faint xs">(${snapR} ${resultLabel(null,true)})</span></div>
       <div><span class="bl">CPR hiện tại:</span> <span class="bv">${curCpr}${cprTrend}</span> <span class="faint xs">(${curR} ${resultLabel(null,true)})</span></div>
     </div>
+    ${h.actor || h.remote ? `<div class="xs faint" style="margin-top:4px">${h.remote ? 'Từ nhật ký Meta' : 'Sửa từ app này'}${h.actor ? ' · ' + esc(h.actor) : ''}${h.app ? ' · qua ' + esc(h.app) : ''}${h.viaCampaign ? ' · đổi NS chiến dịch ' + esc(h.viaCampaign) : ''}${h.remote && h.snapBefore ? ' · CPR lúc đổi = ngày trước đó' : ''}</div>` : ''}
     <div class="xs muted" style="margin-top:4px">${h.statusLabel}${h.changeCount > 1 ? ` · <span class="warn">${h.changeCount} lần thay đổi trong 7 ngày</span>` : ''}</div>
   </div>`;
 }
@@ -2175,6 +2176,7 @@ async function fetchAll(auto) {
   } finally {
     isFetching = false;
     renderAll();
+    if (D && !lastError) refreshTeamActivity(auto !== true);
   }
 }
 
@@ -2338,8 +2340,8 @@ function runEngine() {
   const killAdsets = new Set();
   const cboGroups = {};
 
-  // Feature 1: đọc cooldown map một lần trước vòng lặp adset
-  const cooldownMap = LS.get('ao_cooldown', {});
+  // Feature 1: đọc cooldown map một lần trước vòng lặp adset (gồm cả thay đổi NS làm trên Ads Manager)
+  const cooldownMap = mergedCooldown();
   const COOLDOWN_MS = 48 * 3600 * 1000;
 
   Object.values(D.adsets).forEach(as => {
@@ -2847,6 +2849,7 @@ async function copyAdset(a) {
   try {
     const res = await fetch(GRAPH + a.id + '/copies', { method: 'POST', body });
     const j = await res.json().catch(() => ({}));
+    if (j.error && o.deep !== false && isDevModeErr(j.error)) return copyAdsetViaCreatives(a, o);
     if (j.error) return { ok: false, msg: j.error.error_user_msg || j.error.message || 'Meta từ chối nhân bản' };
     const nid = j.copied_adset_id || ((j.ad_object_ids || []).find(x => x.ad_object_type === 'ad_set') || {}).copied_id || '';
     if (!nid) return { ok: false, msg: 'Meta không trả về ID nhóm mới' };
@@ -2861,6 +2864,36 @@ async function copyAdset(a) {
     if (!warn && o.deep !== false && ai.src && ai.copied < ai.src) warn = 'Nhóm mới mới có ' + ai.copied + '/' + ai.src + ' quảng cáo — kiểm tra lại trong Ads Manager';
     return { ok: true, newId: nid, ads: ai, note: note(ai), warn };
   } catch (e) { return { ok: false, msg: 'Lỗi mạng: ' + e.message }; }
+}
+// Lỗi "bài viết tạo bởi app ở chế độ phát triển": app Meta của token đang ở Development mode → Meta không cho sao chép kèm quảng cáo.
+function isDevModeErr(e) { const m = (e.error_user_msg || '') + ' ' + (e.message || '') + ' ' + (e.error_user_title || ''); return e.error_subcode === 1885183 || /development mode|chế độ phát triển|must be public|phải công khai/i.test(m); }
+// Phương án dự phòng: sao chép nhóm KHÔNG kèm quảng cáo, rồi tạo lại từng quảng cáo bằng chính creative của quảng cáo gốc.
+async function copyAdsetViaCreatives(a, o) {
+  const DEV_HELP = 'App Meta của token đang ở chế độ Development nên Meta chặn sao chép quảng cáo. Cách khắc phục hẳn: vào developers.facebook.com → app của bạn → chuyển “App Mode” sang Live.';
+  let src = [];
+  try { src = (await gjson(a.id + '/ads', { fields: 'id,name,status,creative{id}', effective_status: AD_EFF, limit: 200 })).data || []; }
+  catch (e) { return { ok: false, msg: DEV_HELP }; }
+  const body = new URLSearchParams({ access_token: getToken(), deep_copy: 'false', status_option: o.status || 'PAUSED', rename_options: JSON.stringify({ rename_suffix: o.suffix || ' - Bản sao' }) });
+  if (o.campaignId) body.set('campaign_id', o.campaignId);
+  const j = await (await fetch(GRAPH + a.id + '/copies', { method: 'POST', body })).json().catch(() => ({}));
+  if (j.error) return { ok: false, msg: (j.error.error_user_msg || j.error.message) + ' — ' + DEV_HELP };
+  const nid = j.copied_adset_id || ((j.ad_object_ids || []).find(x => x.ad_object_type === 'ad_set') || {}).copied_id || '';
+  if (!nid) return { ok: false, msg: 'Meta không trả về ID nhóm mới' };
+  let warn = '';
+  if (o.budget > 0) {
+    const j2 = await (await fetch(GRAPH + nid, { method: 'POST', body: new URLSearchParams({ access_token: getToken(), daily_budget: String(Math.round(o.budget)) }) })).json().catch(() => ({}));
+    if (!(j2.success || j2.id)) warn = 'Chưa đặt được ngân sách mới. ';
+  }
+  const ai = { src: src.length, copied: 0, filled: 0, on: 0 }; let lastErr = '';
+  for (const ad of src) {
+    if (!ad.creative || !ad.creative.id) continue;
+    const st = o.status === 'INHERITED_FROM_SOURCE' ? (ad.status === 'ACTIVE' ? 'ACTIVE' : 'PAUSED') : 'ACTIVE'; // nhóm đã tắt thì QC bật vẫn chưa chạy
+    const b = new URLSearchParams({ access_token: getToken(), name: ad.name, adset_id: nid, creative: JSON.stringify({ creative_id: ad.creative.id }), status: st });
+    const r = await (await fetch(GRAPH + a.accId + '/ads', { method: 'POST', body: b })).json().catch(() => ({}));
+    if (r.id) { ai.copied++; if (st === 'ACTIVE') ai.on++; } else lastErr = r.error ? (r.error.error_user_msg || r.error.message) : 'lỗi không rõ';
+  }
+  if (ai.copied < ai.src) warn += 'Nhóm mới mới có ' + ai.copied + '/' + ai.src + ' quảng cáo' + (lastErr ? ' (' + lastErr + ')' : '') + '. ' + DEV_HELP;
+  return { ok: true, newId: nid, ads: ai, note: 'Kèm ' + ai.copied + '/' + ai.src + ' quảng cáo (tạo lại từ creative gốc)', warn: warn.trim() };
 }
 // Bảng kết quả sau khi nhân bản
 function openDupResult(list) {
@@ -3950,13 +3983,20 @@ function histVal(v, money) {
   if (money && isFinite(+v)) return vnd(+v);
   return HIST_STATUS[v] || String(v);
 }
+function histParse(it) {
+  let x = it.extra_data; if (!x) return null;
+  if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { return null; } }
+  if (!x || typeof x !== 'object') return null;
+  // Meta trả 2 kiểu: {old_value: 300000, new_value: 250000} hoặc
+  // {old_value: {type:'payment_amount', old_value: 300000, ...}, new_value: {type:'payment_amount', new_value: 250000, ...}}
+  const pick = v => (v && typeof v === 'object') ? ('new_value' in v ? v.new_value : 'old_value' in v ? v.old_value : 'value' in v ? v.value : v) : v;
+  const money = [x, x.old_value, x.new_value].some(v => v && typeof v === 'object' && v.type === 'payment_amount');
+  return { o: pick(x.old_value), n: pick(x.new_value), money };
+}
 function histChange(it) {
-  let x = it.extra_data; if (!x) return '';
-  if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { return ''; } }
-  if (!x || typeof x !== 'object') return '';
-  const money = /budget|spend_cap|bid/.test(it.event_type || '');
-  let o = x.old_value, n = x.new_value;
-  if (o && typeof o === 'object' && 'old_value' in o && n === undefined) { n = o.new_value; o = o.old_value; }
+  const pr = histParse(it); if (!pr) return '';
+  const money = pr.money || /budget|spend_cap|bid/.test(it.event_type || '');
+  const o = pr.o, n = pr.n;
   const a = histVal(o, money), b = histVal(n, money);
   if (a && b && a !== b) { const pc = money && +o > 0 && isFinite(+n) ? ` (${+n >= +o ? '+' : ''}${Math.round((+n / +o - 1) * 100)}%)` : ''; return `${esc(a)} → <b>${esc(b)}</b>${pc}`; }
   if (b) return '<b>' + esc(b) + '</b>';
@@ -3972,6 +4012,90 @@ function renderHistory(box, list, win) {
   </table>
   <div class="xs faint" style="margin-top:6px">${list.length} thay đổi trong ${esc(fmtRange(hs, hu))} · lấy từ nhật ký hoạt động của Meta, gồm cả thay đổi trên Ads Manager.</div>`;
 }
+// ---------- THAY ĐỔI CỦA CẢ TEAM (nhật ký hoạt động Meta theo tài khoản, 7 ngày) ----------
+// Dùng cho: (1) thời gian ổn định / cooldown tính cả thay đổi làm trên Ads Manager; (2) tab Nhật ký → "Cả team".
+const TEAM_TTL = 10 * 60e3;
+let TEAM = LS.get('ao_team_act', {}); // { accId: { t, demo, rows: [...] } }
+let teamLoading = false;
+const BUDGET_EV = new Set(['update_ad_set_budget', 'update_campaign_budget']);
+function teamRows() {
+  const out = [];
+  Object.entries(TEAM).forEach(([accId, v]) => { if (!v || !!v.demo !== !!demoMode) return; (v.rows || []).forEach(r => out.push(Object.assign({ accId }, r))); });
+  const lim = Date.now() - 7 * 864e5;
+  return out.filter(r => r.ts >= lim).sort((a, b) => b.ts - a.ts);
+}
+async function refreshTeamActivity(force) {
+  if (teamLoading || !D || !D.accounts || !D.accounts.length) return;
+  const accs = D.accounts.filter(a => force || !TEAM[a.id] || !!TEAM[a.id].demo !== !!demoMode || Date.now() - TEAM[a.id].t > TEAM_TTL);
+  if (!accs.length) return;
+  teamLoading = true;
+  const since = Math.floor((Date.now() - 7 * 864e5) / 1000);
+  try {
+    await runPool(accs, 3, async acc => {
+      try {
+        const rows = await gget(acc.id + '/activities', { fields: 'event_type,translated_event_type,event_time,actor_name,application_name,extra_data,object_id,object_name,object_type', since, limit: 200 }, 3);
+        TEAM[acc.id] = { t: Date.now(), demo: !!demoMode, rows: (Array.isArray(rows) ? rows : []).slice(0, 400).map(it => ({
+          ts: Date.parse(it.event_time), event_type: it.event_type, translated_event_type: it.translated_event_type, event_time: it.event_time,
+          actor_name: it.actor_name || '', application_name: it.application_name || '', extra_data: it.extra_data || '',
+          object_id: String(it.object_id || ''), object_name: it.object_name || '', object_type: it.object_type || '' })) };
+      } catch (e) { if (e.code === 190) throw e; /* tài khoản lỗi: giữ dữ liệu cũ */ }
+    });
+  } catch (e) { /* token lỗi: bỏ qua, phần khác của app sẽ báo */ }
+  teamLoading = false;
+  try { LS.set('ao_team_act', TEAM); } catch (e) { /* đầy bộ nhớ thì thôi */ }
+  renderAll();
+}
+// Thay đổi ngân sách từ Meta, quy về từng nhóm QC (đổi NS chiến dịch CBO → áp cho mọi nhóm trong chiến dịch)
+function teamBudgetEvents() {
+  if (!D) return [];
+  const out = [];
+  teamRows().forEach(r => {
+    if (!BUDGET_EV.has(r.event_type)) return;
+    const pr = histParse(r) || {}; const from = isFinite(+pr.o) ? +pr.o : 0, to = isFinite(+pr.n) ? +pr.n : 0;
+    const base = { ts: r.ts, from, to, actor: r.actor_name, app: r.application_name, remote: true };
+    if (r.event_type === 'update_ad_set_budget') {
+      const as = D.adsets[r.object_id];
+      out.push(Object.assign({ id: r.object_id, type: 'adset', name: (as && as.name) || r.object_name, acc: (as && as.accName) || '' }, base));
+    } else Object.values(D.adsets).forEach(as => { if (as.campaignId === r.object_id) out.push(Object.assign({ id: as.id, type: 'adset', name: as.name, acc: as.accName, viaCampaign: r.object_name || as.campaignName }, base)); });
+  });
+  return out;
+}
+// Lịch sử NS gộp: thay đổi từ app (có số liệu lúc đổi) + thay đổi trên Meta (Ads Manager, công cụ khác). Trùng nhau trong 15 phút → giữ bản của app.
+function mergedBudgetHistory() {
+  const local = LS.get('ao_budget_history', []).map(h => Object.assign({}, h));
+  teamBudgetEvents().forEach(ev => {
+    const dup = local.find(h => h.id === ev.id && Math.abs(h.ts - ev.ts) < 15 * 60e3);
+    if (dup) { if (!dup.actor) dup.actor = ev.actor; return; }
+    local.push(ev);
+  });
+  return local.sort((a, b) => b.ts - a.ts);
+}
+function mergedCooldown() {
+  const cd = Object.assign({}, LS.get('ao_cooldown', {}));
+  teamBudgetEvents().forEach(ev => { if (!cd[ev.id] || ev.ts > cd[ev.id]) cd[ev.id] = ev.ts; });
+  return cd;
+}
+function renderTeamLog(box) {
+  const inSc = accId => { const a = D && D.accounts.find(x => x.id === accId); return !a || inScope(a.project, accId); };
+  const rows = teamRows().filter(r => inSc(r.accId));
+  const accName = id => { const a = D && D.accounts.find(x => x.id === id); return a ? a.name : id; };
+  if (!rows.length) { box.innerHTML = `<div class="card empty">${teamLoading ? 'Đang tải thay đổi của cả team…' : 'Không có thay đổi nào trong 7 ngày qua.'}</div>`; return; }
+  const f = LOG_FILTER;
+  const kind = r => BUDGET_EV.has(r.event_type) ? 'budget' : /run_status/.test(r.event_type) ? 'status' : 'other';
+  const list = rows.filter(r => f === 'all' || kind(r) === f);
+  const cnt = { budget: rows.filter(r => kind(r) === 'budget').length, status: rows.filter(r => kind(r) === 'status').length };
+  let lastDay = '';
+  box.innerHTML = `<div class="seg" style="margin-bottom:10px"><button data-logf="all" class="${f === 'all' ? 'on' : ''}">Tất cả (${rows.length})</button><button data-logf="budget" class="${f === 'budget' ? 'on' : ''}">Ngân sách (${cnt.budget})</button><button data-logf="status" class="${f === 'status' ? 'on' : ''}">Bật/tắt (${cnt.status})</button></div>
+  <div class="card" style="padding:4px 12px">${list.slice(0, 200).map(r => {
+      const day = dateTimeVN(r.ts).slice(0, 5); const head = day !== lastDay ? `<div class="xs b muted" style="margin:10px 0 2px">${day === dateTimeVN(Date.now()).slice(0, 5) ? 'Hôm nay' : day}</div>` : ''; lastDay = day;
+      const ch = histChange(r); const who = [r.actor_name, r.application_name ? 'qua ' + r.application_name : ''].filter(Boolean).join(' · ');
+      const lvl = /AD_SET|ADSET/i.test(r.object_type) ? 'adset' : /CAMPAIGN/i.test(r.object_type) ? 'campaign' : /^AD$/i.test(r.object_type) ? 'ad' : '';
+      return `${head}<div style="padding:8px 0;border-top:1px solid var(--border)" ${lvl && r.object_id ? `data-open="${lvl}:${esc(r.object_id)}"` : ''}><div class="row between" style="gap:8px;align-items:flex-start"><div class="sm grow" style="min-width:0"><b>${esc(HIST_NAME[r.event_type] || r.translated_event_type || r.event_type)}</b>${ch ? ': ' + ch : ''}</div><span class="xs muted num" style="flex:none">${dateTimeVN(r.ts).slice(6)}</span></div>
+        ${r.object_name ? `<div class="xs" style="margin-top:2px;line-height:1.35">${esc(r.object_name)}</div>` : ''}<div class="xs faint">${esc(accName(r.accId))}${who ? ' · ' + esc(who) : ''}</div></div>`; }).join('')}</div>
+  <div class="xs faint" style="margin:8px 2px">${list.length > 200 ? 'Hiện 200 / ' + list.length + ' thay đổi · ' : ''}Lấy từ nhật ký hoạt động của Meta, 7 ngày qua — gồm thay đổi trên Ads Manager, app này và công cụ khác${TEAM_LAST() ? ' · cập nhật ' + dateTimeVN(TEAM_LAST()) : ''}.</div>`;
+}
+function TEAM_LAST() { const ts = Object.values(TEAM).filter(v => v && !!v.demo === !!demoMode).map(v => v.t); return ts.length ? Math.min(...ts) : 0; }
+let LOG_VIEW = LS.get('ao_log_view', 'team'), LOG_FILTER = 'all';
 function mountBreakdown(ent, K) {
   const host = $('bdHost'); if (!host) return;
   let win = 'l3', dim = 'hist';
@@ -4250,9 +4374,13 @@ function openEntity(lvl, id) {
 
 // ---------- TAB NHẬT KÝ ----------
 function renderLog() {
+  const sw = `<div class="seg" style="margin-bottom:10px"><button data-logv="team" class="${LOG_VIEW === 'team' ? 'on' : ''}">👥 Cả team (Meta)</button><button data-logv="app" class="${LOG_VIEW === 'app' ? 'on' : ''}">📱 Từ app (máy này)</button></div>`;
+  $('logHint').textContent = LOG_VIEW === 'team' ? 'Mọi thay đổi trên các tài khoản quảng cáo trong 7 ngày qua, ai sửa và sửa ở đâu (Ads Manager, app này, công cụ khác). Bấm một dòng để mở nhóm/quảng cáo đó.' : 'Lệnh tắt/bật/đổi ngân sách gửi từ app trên máy này, kèm số liệu lúc ra quyết định và số liệu hiện tại để bạn kiểm tra quyết định có đúng không. Có thể hoàn tác.';
+  $('clearLogBtn').classList.toggle('hidden', LOG_VIEW === 'team');
+  if (LOG_VIEW === 'team') { $('logList').innerHTML = sw + '<div id="teamLogBox"></div>'; renderTeamLog($('teamLogBox')); if (D && Date.now() - TEAM_LAST() > TEAM_TTL) refreshTeamActivity(); return; }
   const log = LS.get('ao_log', []);
-  if (!log.length) { $('logList').innerHTML = '<div class="card empty">Chưa có thao tác nào. Khi bạn tắt/tăng/giảm từ app, lịch sử sẽ nằm ở đây.</div>'; return; }
-  $('logList').innerHTML = '<div class="stack">' + log.map(x => {
+  if (!log.length) { $('logList').innerHTML = sw + '<div class="card empty">Chưa có thao tác nào. Khi bạn tắt/tăng/giảm từ app, lịch sử sẽ nằm ở đây.</div>'; return; }
+  $('logList').innerHTML = sw + '<div class="stack">' + log.map(x => {
     let now = '';
     if (D && x.snap) {
       const e = x.type === 'ad' ? D.ins.ad[x.eid] : x.type === 'adset' ? D.ins.adset[x.eid] : null;
@@ -4684,6 +4812,8 @@ function switchTab(tab) {
 }
 
 document.addEventListener('click', ev => {
+  const lv = ev.target.closest('[data-logv],[data-logf]');
+  if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
   const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
@@ -4982,6 +5112,12 @@ const DEMO = (() => {
     if (path === 'me/adaccounts') return ACCS.map(a => ({ id: a.id, name: a.name, account_status: 1, currency: 'VND', timezone_name: 'Asia/Ho_Chi_Minh' }));
     const [accId, kind] = path.split('/');
     if (kind === 'insights' && !accId.startsWith('act_') && params.breakdowns) return breakdown(accId, params);
+    if (kind === 'activities' && !params.oid) { const now = Date.now(); if (ACCS.findIndex(a => a.id === accId) !== 0) return [];
+      return [
+        { event_type: 'update_ad_set_budget', event_time: new Date(now - 5 * 3600e3).toISOString(), actor_name: 'Huy', application_name: '', extra_data: JSON.stringify({ old_value: { type: 'payment_amount', currency: 'VND', old_value: 400000, additional_type: 'status_string', additional_value: '' }, new_value: { type: 'payment_amount', currency: 'VND', new_value: 500000, additional_type: 'status_string', additional_value: 'Per day' }, type: 'composite_data' }), object_id: 's2', object_name: 'TA0 - Lookalike 3% đăng ký', object_type: 'AD_SET' },
+        { event_type: 'update_ad_run_status', event_time: new Date(now - 9 * 3600e3).toISOString(), actor_name: 'Quang', extra_data: JSON.stringify({ old_value: 'active', new_value: 'paused' }), object_id: 's1a2', object_name: 'Video 2 - TA0', object_type: 'AD' },
+        { event_type: 'update_ad_set_target_spec', event_time: new Date(now - 30 * 3600e3).toISOString(), actor_name: 'Long', object_id: 's3', object_name: 'Trường chuyên - Hà Nội', object_type: 'AD_SET' },
+        { event_type: 'update_ad_set_budget', event_time: new Date(now - 60 * 3600e3).toISOString(), actor_name: 'Long', application_name: 'Ads Optimizer', extra_data: JSON.stringify({ old_value: 600000, new_value: 500000, currency: 'VND' }), object_id: 's4', object_name: 'Trường chuyên - TP.HCM', object_type: 'AD_SET' }]; }
     if (kind === 'activities') { const now = Date.now(); return [
       { event_type: 'update_ad_set_budget', event_time: new Date(now - 3 * 3600e3).toISOString(), actor_name: 'Long', application_name: 'Ads Optimizer', extra_data: JSON.stringify({ old_value: 250000, new_value: 300000, currency: 'VND' }), object_name: 'Nhóm demo' },
       { event_type: 'update_ad_set_target_spec', event_time: new Date(now - 26 * 3600e3).toISOString(), actor_name: 'Huy', object_name: 'Nhóm demo' },
