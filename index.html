@@ -3484,10 +3484,12 @@ function nameOf(lvl, id) {
 function sizeAmWrap() {
   const w = $('amTable'); if (!w) return;
   if (w.classList.contains('cards')) { w.style.maxHeight = 'none'; return; }
-  const rect = w.getBoundingClientRect();
+  // Chiều cao bảng = phần màn hình nằm giữa thanh trên (ghim) và thanh menu dưới (ghim).
+  // Bảng tự cuộn bên trong → hàng tiêu đề và hàng "Tổng số kết quả" luôn ghim, không bị menu dưới che.
   const vh = window.innerHeight || document.documentElement.clientHeight;
-  const avail = vh - rect.top - 8;
-  w.style.maxHeight = Math.max(250, avail) + 'px';
+  const top = document.querySelector('header.top'), nav = document.querySelector('nav.nav');
+  const topH = top ? top.getBoundingClientRect().height : 0, navH = nav ? nav.getBoundingClientRect().height : 0;
+  w.style.maxHeight = Math.max(260, Math.floor(vh - topH - navH - 16)) + 'px';
 }
 window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCardMode() !== window._amModeLast) renderAmTable(); else sizeAmWrap(); } });
 
