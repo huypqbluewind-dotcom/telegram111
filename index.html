@@ -2022,13 +2022,15 @@ async function runPool(items, n, fn) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
 }
 // Giai đoạn 1: chiến dịch + nhóm QC + số liệu nhóm → đủ để hiện tab Việc cần làm & bảng chiến dịch/nhóm
-async function fetchAccountCore(acc, days, store) {
+// incPrev: tải nhẹ khi tự làm mới — chỉ lấy số liệu hôm nay + hôm qua, các ngày cũ dùng lại dữ liệu đã có (giảm ~80% lượt gọi insights → ít bị Meta giới hạn)
+async function fetchAccountCore(acc, days, store, incPrev) {
   const proj = acc.project, ev = S.events[proj] || 'complete_registration';
+  const fDays = incPrev ? days.slice(0, 2) : days;
   const [camps, adsets, insAs, f7a] = await Promise.all([
     gget(acc.id + '/campaigns', { effective_status: '["ACTIVE"]', fields: 'id,name,daily_budget,lifetime_budget,objective,bid_strategy', limit: 500 }).catch(() => []),
     gget(acc.id + '/adsets', { effective_status: '["ACTIVE"]', fields: 'id,name,daily_budget,lifetime_budget,bid_strategy,learning_stage_info,campaign{id,name,daily_budget,lifetime_budget,objective}', limit: 500 }),
-    insChunks(acc.id, { level: 'adset', fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values' }, days, 3),
-    gget(acc.id + '/insights', { level: 'adset', date_preset: 'last_7d', fields: 'adset_id,reach,frequency', limit: 500 }).catch(() => [])
+    insChunks(acc.id, { level: 'adset', fields: 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values' }, fDays, incPrev ? 1 : 3),
+    incPrev ? Promise.resolve(null) : gget(acc.id + '/insights', { level: 'adset', date_preset: 'last_7d', fields: 'adset_id,reach,frequency', limit: 500 }).catch(() => [])
   ]);
   (f7a || []).forEach(it => { store.f7.adset[it.adset_id] = { reach: +it.reach || 0, freq: +it.frequency || 0 }; });
   const base = { accId: acc.id, accName: acc.name, project: proj };
@@ -2050,6 +2052,14 @@ async function fetchAccountCore(acc, days, store) {
     const e = store.ins.adset[id] || (store.ins.adset[id] = Object.assign({}, base, { id, name: it.adset_name, campaignId: it.campaign_id, campaignName: it.campaign_name, d: {} }));
     e.d[it.date_start] = parseRow(it, evForCampaign(it.campaign_id, ev, store.campaigns));
   });
+  if (incPrev) {
+    const old = days.slice(2);
+    Object.values(incPrev.ins.adset || {}).forEach(pe => {
+      if (pe.accId !== acc.id) return;
+      const e = store.ins.adset[pe.id] || (store.ins.adset[pe.id] = Object.assign({}, pe, { d: {} }));
+      old.forEach(d => { if (pe.d[d] && !e.d[d]) e.d[d] = pe.d[d]; });
+    });
+  }
   store.accounts.push(acc);
 }
 // Giai đoạn 2 (chạy ngầm): quảng cáo, số liệu cấp quảng cáo, tần suất → tab Creative, creative mệt, đề xuất cấp QC
@@ -2149,9 +2159,13 @@ async function fetchAll(auto) {
     // --- giai đoạn 1 ---
     // tài khoản nào xong giai đoạn 1 thì bắt đầu ngay giai đoạn 2 của tài khoản đó (song song)
     let done = 0;
+    store.fullAt = Object.assign({}, prev && prev.fullAt);
     await runPool(target, 6, async acc => {
       try {
-        await fetchAccountCore(acc, days, store); store.accFetched[acc.id] = Date.now();
+        // Tự làm mới: tải nhẹ (hôm nay + hôm qua) nếu đã tải đủ 15 ngày trong vòng 60 phút; bấm ⟳ tay luôn tải đủ
+        const inc = auto === true && prev && store.fullAt[acc.id] && Date.now() - store.fullAt[acc.id] < 60 * 60e3 && (prev.accounts || []).some(x => x.id === acc.id);
+        await fetchAccountCore(acc, days, store, inc ? prev : null); store.accFetched[acc.id] = Date.now();
+        if (!inc) store.fullAt[acc.id] = Date.now();
       } catch (e) { store.errors.push(acc.name + ': ' + e.message); if (e.code === 190) throw e; }
       done++; setStatus('loading', done + '/' + target.length + ' TK');
     });
@@ -4048,7 +4062,7 @@ function renderHistory(box, list, win) {
 }
 // ---------- THAY ĐỔI CỦA CẢ TEAM (nhật ký hoạt động Meta theo tài khoản, 7 ngày) ----------
 // Dùng cho: (1) thời gian ổn định / cooldown tính cả thay đổi làm trên Ads Manager; (2) tab Nhật ký → "Cả team".
-const TEAM_TTL = 10 * 60e3;
+const TEAM_TTL = 15 * 60e3;
 let TEAM = LS.get('ao_team_act', {}); // { accId: { t, demo, rows: [...] } }
 let teamLoading = false;
 const BUDGET_EV = new Set(['update_ad_set_budget', 'update_campaign_budget']);
@@ -4060,7 +4074,7 @@ function teamRows() {
 }
 async function refreshTeamActivity(force) {
   if (teamLoading || !D || !D.accounts || !D.accounts.length) return;
-  const accs = D.accounts.filter(a => force || !TEAM[a.id] || !!TEAM[a.id].demo !== !!demoMode || Date.now() - TEAM[a.id].t > TEAM_TTL);
+  const accs = D.accounts.filter(a => inScope(a.project, a.id)).filter(a => force || !TEAM[a.id] || !!TEAM[a.id].demo !== !!demoMode || Date.now() - TEAM[a.id].t > TEAM_TTL);
   if (!accs.length) return;
   teamLoading = true;
   const since = Math.floor((Date.now() - 7 * 864e5) / 1000);
