@@ -4096,6 +4096,79 @@ function renderTeamLog(box) {
 }
 function TEAM_LAST() { const ts = Object.values(TEAM).filter(v => v && !!v.demo === !!demoMode).map(v => v.t); return ts.length ? Math.min(...ts) : 0; }
 let LOG_VIEW = LS.get('ao_log_view', 'team'), LOG_FILTER = 'all';
+// ---------- KẾT QUẢ LẦN ĐỔI NGÂN SÁCH GẦN NHẤT (khung trên đầu tab Lịch sử) ----------
+// So sánh theo giờ: từ lúc đổi → bây giờ, với cùng số giờ ngay trước lúc đổi (không lấn qua lần đổi trước đó).
+const BIMP_CACHE = {};
+const HOUR = 3600e3;
+async function loadHourlyEnt(ent, since, until) {
+  const key = ent.id + '|' + since + '|' + until + '|' + S.attribution;
+  const c = BIMP_CACHE[key]; if (c && Date.now() - c.t < 5 * 60e3) return c.v;
+  const ev = S.events[ent.project] || 'complete_registration';
+  const out = {}; // { hourStartMs: metrics }
+  if (demoMode) {
+    for (let t = Date.parse(since + 'T00:00:00+07:00'); t < Date.now(); t += HOUR) {
+      const h = new Date(t + 7 * HOUR).getUTCHours(); const w = h < 7 ? 0.2 : h < 18 ? 1 : 1.4; const s = Math.round(18000 * w * (0.7 + Math.random() * 0.6));
+      out[t] = Object.assign(emptyM(), { s, r: Math.random() < 0.28 * w ? 1 : 0, imp: s * 20, clk: Math.round(s / 900), lc: Math.round(s / 1100) });
+    }
+  } else {
+    const rows = await gget(ent.id + '/insights', Object.assign({ time_range: JSON.stringify({ since, until }), time_increment: 1, breakdowns: 'hourly_stats_aggregated_by_advertiser_time_zone', fields: 'spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values', limit: 500 }, attrParams()), 20);
+    (rows || []).forEach(it => {
+      const hh = String(it.hourly_stats_aggregated_by_advertiser_time_zone || '').slice(0, 2);
+      const t = Date.parse((it.date_start || since) + 'T' + hh + ':00:00+07:00'); if (!isFinite(t)) return;
+      addInto(out[t] = out[t] || emptyM(), parseRow(it, ev));
+    });
+  }
+  BIMP_CACHE[key] = { t: Date.now(), v: out };
+  return out;
+}
+function sumHours(H, from, to) { const m = emptyM(); Object.keys(H).forEach(t => { t = +t; if (t >= from && t < to) addInto(m, H[t]); }); return fin(m); }
+async function mountBudgetImpact(box, ent, list) {
+  const mine = r => BUDGET_EV.has(r.event_type) && (ent.lvl === 'campaign' || !r.object_id || String(r.object_id) === String(ent.id));
+  let evs = (list || []).filter(mine);
+  if (!evs.length) { try { evs = (await loadHistory(ent, 'l30')).filter(mine); } catch (e) { return; } }
+  if (!evs.length || !box.isConnected) return;
+  evs = evs.slice().sort((a, b) => Date.parse(b.event_time) - Date.parse(a.event_time));
+  const last = evs[0], ts = Date.parse(last.event_time), prev = evs[1] ? Date.parse(evs[1].event_time) : 0;
+  const host = document.createElement('div'); host.className = 'bimp'; host.style.cssText = 'border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px;background:var(--bg)';
+  host.innerHTML = '<div class="xs muted">Đang tính kết quả lần đổi ngân sách gần nhất…</div>';
+  box.prepend(host);
+  const pr = histParse(last) || {}; const o = +pr.o, n = +pr.n;
+  const chg = isFinite(o) && isFinite(n) && o > 0 ? `${vnd(o)} → <b>${vnd(n)}</b> (${n >= o ? '+' : ''}${Math.round((n / o - 1) * 100)}%)` : 'Đổi ngân sách';
+  const tf = t => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  const head = `<div class="sm"><b>💰 Lần đổi gần nhất</b> · ${chg}</div><div class="xs faint">${esc(tf(ts))}${last.actor_name ? ' · ' + esc(last.actor_name) : ''}${ent.lvl === 'campaign' || (last.object_id && String(last.object_id) !== String(ent.id)) ? ' · ' + esc(last.object_name || '') : ''}</div>`;
+  try {
+    const h0 = Math.floor(ts / HOUR) * HOUR;                       // giờ có lần đổi tính vào "sau"
+    const now = Date.now(), hAfter = Math.max(1, Math.ceil((now - h0) / HOUR));
+    const span = Math.min(hAfter, 72);
+    const bFrom = Math.max(h0 - span * HOUR, prev ? Math.ceil(prev / HOUR) * HOUR : 0);
+    const hBefore = Math.round((h0 - bFrom) / HOUR);
+    const dayOf = t => new Date(t + 7 * HOUR).toISOString().slice(0, 10);
+    const H = await loadHourlyEnt(ent, dayOf(bFrom || h0), vnDay(0));
+    if (!host.isConnected) return;
+    const A = sumHours(H, h0, now + HOUR), B = hBefore > 0 ? sumHours(H, bFrom, h0) : null;
+    const cpr = m => m && m.r ? m.s / m.r : null;
+    const cA = cpr(A), cB = cpr(B);
+    const rev = (A.rv || 0) + ((B && B.rv) || 0) > 0;
+    const cell = (lbl, a, b, better) => { let d = ''; if (a != null && b != null && b > 0) { const p = Math.round((a / b - 1) * 100); const good = better === 'low' ? p < 0 : p > 0; d = ` <span class="${Math.abs(p) < 10 ? 'muted' : good ? 'good' : 'bad'}">${p > 0 ? '+' : ''}${p}%</span>`; } return [lbl, b, a, d]; };
+    const fmt = (v, kind) => v == null ? '—' : kind === 'x' ? (v.toFixed(2).replace('.', ',') + 'x') : kind === 'n' ? String(v) : k(v);
+    const rows = [
+      cell('CPR', cA, cB, 'low').concat('k'),
+      cell('Kết quả', A.r, B ? B.r : null, 'high').concat('n'),
+      cell('Chi / giờ', A.s / hAfter, B ? B.s / Math.max(1, hBefore) : null, '').concat('k')
+    ];
+    if (rev) rows.push(cell('ROAS', A.s ? A.rv / A.s : null, B && B.s ? B.rv / B.s : null, 'high').concat('x'));
+    const table = `<table class="w" style="margin-top:8px"><tr><th style="text-align:left"></th><th>Trước${B ? ' (' + hBefore + 'h)' : ''}</th><th>Sau (${hAfter}h)</th></tr>
+      ${rows.map(([l, b, a, d, kind]) => `<tr><td style="text-align:left" class="sm">${l}</td><td class="num sm">${fmt(b, kind)}</td><td class="num sm"><b>${fmt(a, kind)}</b>${l === 'Chi / giờ' ? '' : d}</td></tr>`).join('')}</table>`;
+    let verdict;
+    if (hAfter < 24 || A.r < 3) verdict = `<span class="warn">⏳ Chưa đủ dữ liệu để đánh giá</span> — mới ${hAfter}h, ${A.r} kết quả. Xem lại sau ${hAfter < 24 ? (24 - hAfter) + 'h nữa' : 'khi có ≥3 kết quả'}.`;
+    else if (cA == null || cB == null) verdict = '<span class="muted">Không đủ số liệu trước lúc đổi để so sánh.</span>';
+    else { const p = (cA / cB - 1) * 100; verdict = p <= -10 ? `<span class="good">✅ Hiệu quả hơn</span> — CPR giảm ${Math.round(-p)}% sau khi đổi.` : p >= 10 ? `<span class="bad">⚠️ Kém hơn</span> — CPR tăng ${Math.round(p)}% sau khi đổi.` : `<span class="muted">➖ Tương đương</span> — CPR thay đổi ${p > 0 ? '+' : ''}${Math.round(p)}%.`; }
+    const n24 = evs.filter(r => ts - Date.parse(r.event_time) < 24 * HOUR).length;
+    const warn = n24 >= 2 ? `<div class="xs bad" style="margin-top:6px">⚠️ Đổi ${n24} lần trong 24h — kết quả khó đánh giá và Meta phải học lại sau mỗi lần đổi.</div>` : '';
+    const note = `<div class="xs faint" style="margin-top:6px">So với ${B ? hBefore + ' giờ ngay trước lúc đổi' + (prev && bFrom > h0 - span * HOUR ? ' (tính từ lần đổi trước đó)' : '') : 'trước lúc đổi (không có số liệu)'} · giờ có lần đổi tính vào "sau" · khung giờ khác nhau nên chỉ để tham khảo.</div>`;
+    host.innerHTML = head + `<div class="sm" style="margin-top:6px">${verdict}</div>` + table + warn + note;
+  } catch (e) { if (host.isConnected) host.innerHTML = head + `<div class="xs bad" style="margin-top:6px">Chưa tải được số liệu theo giờ: ${esc(e.message || '')}</div>`; }
+}
 function mountBreakdown(ent, K) {
   const host = $('bdHost'); if (!host) return;
   let win = 'l3', dim = 'hist';
@@ -4104,7 +4177,7 @@ function mountBreakdown(ent, K) {
     host.querySelectorAll('[data-bddim]').forEach(b => b.classList.toggle('on', b.dataset.bddim === dim));
     const box = $('bdBox'); const [bs, bu] = bdRange(win); box.innerHTML = '<div class="empty">Đang tải phân tích ' + esc(fmtRange(bs, bu)) + '…</div>';
     try {
-      if (dim === 'hist') { const [hs, hu] = histRange(win); box.innerHTML = '<div class="empty">Đang tải lịch sử ' + esc(fmtRange(hs, hu)) + '…</div>'; const list = await loadHistory(ent, win); if ($('bdBox') === box) renderHistory(box, list, win); return; }
+      if (dim === 'hist') { const [hs, hu] = histRange(win); box.innerHTML = '<div class="empty">Đang tải lịch sử ' + esc(fmtRange(hs, hu)) + '…</div>'; const list = await loadHistory(ent, win); if ($('bdBox') === box) { renderHistory(box, list, win); mountBudgetImpact(box, ent, list); } return; }
       const data = await loadBreakdown(ent, win, dim === 'place' ? 'place' : 'demo'); if ($('bdBox') === box) renderBreakdown(box, data, dim, K); }
     catch (e) { box.innerHTML = `<div class="empty bad">Không tải được: ${esc(e.message)}</div>`; }
   };
