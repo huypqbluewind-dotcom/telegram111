@@ -2209,7 +2209,7 @@ function prevScale(w) { return w === 'today' ? expectedFrac() : 1; }
 const PREV_LABEL = { today: 'hôm qua cùng giờ', yesterday: 'hôm kia', last3: '3 ngày trước đó', last7: '7 ngày trước đó' };
 function hasPrev(w) { return prevDates(w).every(x => !!x); }
 function aggPrev(entry, w) { const m = emptyM(); if (entry && entry.d) prevDates(w).forEach(d => d && addInto(m, entry.d[d])); return fin(scaleM(m, prevScale(w))); }
-function projAggPrev(proj, w) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && accOk(e.accId, proj)) prevDates(w).forEach(d => d && addInto(m, e.d[d])); }); return fin(scaleM(m, prevScale(w))); }
+function projAggPrev(proj, w) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if ((proj === 'ALL' || e.project === proj) && accOk(e.accId, proj)) prevDates(w).forEach(d => d && addInto(m, e.d[d])); }); return fin(scaleM(m, prevScale(w))); }
 // kind: 'up' = tăng là tốt, 'down' = giảm là tốt, 'n' = trung tính
 function dlt(cur, prev, kind) {
   if (!prev || !isFinite(prev) || !isFinite(cur) || (!cur && !prev)) return '';
@@ -2219,13 +2219,15 @@ function dlt(cur, prev, kind) {
   return `<div class="dt ${cls}">${Math.abs(ch) < 0.5 ? '＝' : ch > 0 ? '▲' : '▼'} ${Math.abs(ch) >= 999 ? '>999' : Math.abs(ch).toFixed(0)}%</div>`;
 }
 
-function projAgg(proj, dates, raw) {
+// Tổng chi/kết quả của dự án: tính MỌI nhóm có số liệu (kể cả nhóm đã tắt/xoá trong kỳ) để khớp bảng Quản lý QC và Ads Manager.
+// activeOnly = chỉ nhóm đang bật (dùng cho CPR mục tiêu tự động, giữ như cũ).
+function projAgg(proj, dates, raw, activeOnly) {
   const m = emptyM();
-  Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && (raw || accOk(e.accId, proj))) dates.forEach(d => addInto(m, e.d[d])); });
+  Object.values(D.ins.adset).forEach(e => { if (activeOnly && !D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && (raw || accOk(e.accId, proj))) dates.forEach(d => addInto(m, e.d[d])); });
   return fin(m);
 }
 function autoTarget(proj) {
-  const m = projAgg(proj, D.days.slice(1, 8), true);   // mục tiêu tự động tính theo cả dự án, không theo bộ lọc tài khoản
+  const m = projAgg(proj, D.days.slice(1, 8), true, true);   // mục tiêu tự động tính theo cả dự án, không theo bộ lọc tài khoản
   return m.r >= 3 ? m.cpr : 0;
 }
 function targetFor(proj) {
@@ -4287,7 +4289,7 @@ function curKeys() { return keysFor(PR.since, PR.until); }
 function prevKeys() { const [a, b] = prevRange(); return keysFor(a, b); }
 function prevF() { return PR.preset === 'today' ? expectedFrac() : 1; }
 function aggKeys(entry, keys, f) { const m = emptyM(); if (entry && entry.d) keys.forEach(kk => addInto(m, entry.d[kk])); return fin(scaleM(m, f || 1)); }
-function projAggKeys(proj, keys, f) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if (!D.adsets[e.id]) return; if ((proj === 'ALL' || e.project === proj) && accOk(e.accId, proj)) keys.forEach(kk => addInto(m, e.d[kk])); }); return fin(scaleM(m, f || 1)); }
+function projAggKeys(proj, keys, f) { const m = emptyM(); Object.values(D.ins.adset).forEach(e => { if ((proj === 'ALL' || e.project === proj) && accOk(e.accId, proj)) keys.forEach(kk => addInto(m, e.d[kk])); }); return fin(scaleM(m, f || 1)); }
 
 // tải dữ liệu cho khoảng ngày ngoài 15 ngày đã có
 const RANGE_STATE = {};
