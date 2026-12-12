@@ -4184,7 +4184,7 @@ async function mountBudgetImpact(box, ent, list) {
     const n24 = evs.filter(r => ts - Date.parse(r.event_time) < 24 * HOUR).length;
     const warn = n24 >= 2 ? `<div class="xs bad" style="margin-top:6px">⚠️ Đổi ${n24} lần trong 24h — kết quả khó đánh giá và Meta phải học lại sau mỗi lần đổi.</div>` : '';
     const note = `<div class="xs faint" style="margin-top:6px">So với ${B ? hBefore + ' giờ ngay trước lúc đổi' + (prev && bFrom > h0 - span * HOUR ? ' (tính từ lần đổi trước đó)' : '') : 'trước lúc đổi (không có số liệu)'} · giờ có lần đổi tính vào "sau" · khung giờ khác nhau nên chỉ để tham khảo.</div>`;
-    host.innerHTML = head + snapLine + `<div class="sm" style="margin-top:6px">${verdict}</div>` + table + warn + note;
+    host.innerHTML = head + snapLine + `<div class="sm" style="margin-top:6px">${verdict}</div>`;
   } catch (e) { if (host.isConnected) host.innerHTML = head + `<div class="xs bad" style="margin-top:6px">Chưa tải được số liệu theo giờ: ${esc(e.message || '')}</div>`; }
 }
 function mountBreakdown(ent, K) {
