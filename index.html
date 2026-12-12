@@ -4008,7 +4008,7 @@ function renderHistory(box, list, win) {
   const tf = t => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   box.innerHTML = `<table class="w"><tr><th style="width:84px;text-align:left">Thời gian</th><th style="text-align:left">Thay đổi</th></tr>
     ${list.map(it => { const ch = histChange(it); const who = [it.actor_name, it.application_name ? 'qua ' + it.application_name : ''].filter(Boolean).join(' · ');
-      return `<tr><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}</div>` : ''}</td></tr>`; }).join('')}
+      return `<tr${BUDGET_EV.has(it.event_type) ? ` data-bts="${Date.parse(it.event_time)}"` : ''}><td class="xs num" style="vertical-align:top;white-space:nowrap;text-align:left">${esc(tf(it.event_time))}</td><td style="text-align:left"><div class="sm"><b>${esc(HIST_NAME[it.event_type] || it.translated_event_type || it.event_type || '—')}</b>${ch ? ': ' + ch : ''}</div>${it.object_name ? `<div class="xs muted">${esc(it.object_name)}</div>` : ''}${who ? `<div class="xs faint">${esc(who)}</div>` : ''}${BUDGET_EV.has(it.event_type) ? '<div class="xs bsnap" style="margin-top:3px"></div>' : ''}</td></tr>`; }).join('')}
   </table>
   <div class="xs faint" style="margin-top:6px">${list.length} thay đổi trong ${esc(fmtRange(hs, hu))} · lấy từ nhật ký hoạt động của Meta, gồm cả thay đổi trên Ads Manager.</div>`;
 }
@@ -4121,6 +4121,20 @@ async function loadHourlyEnt(ent, since, until) {
   BIMP_CACHE[key] = { t: Date.now(), v: out };
   return out;
 }
+// Ảnh chụp kết quả tại lúc đổi: cộng dồn từ 0h ngày hôm đó đến trước giờ đổi
+function snapAt(H, ts) {
+  const h0 = Math.floor(ts / HOUR) * HOUR;
+  const d0 = Date.parse(new Date(ts + 7 * HOUR).toISOString().slice(0, 10) + 'T00:00:00+07:00');
+  const has = Object.keys(H).some(t => +t >= d0 && +t < d0 + 24 * HOUR);
+  if (!has) return null;
+  const m = sumHours(H, d0, h0); m.hh = Math.round((h0 - d0) / HOUR); return m;
+}
+function snapHtml(m) {
+  if (!m) return '<span class="faint">📸 Lúc đổi: chưa có số liệu theo giờ</span>';
+  if (!m.hh) return '<span class="faint">📸 Lúc đổi: đổi lúc đầu ngày (0h), chưa có chi tiêu trong ngày</span>';
+  const cpr = m.r ? m.s / m.r : null;
+  return `<span class="muted">📸 Lúc đổi (0h→${m.hh}h hôm đó):</span> chi <b>${k(m.s)}</b> · <b>${m.r}</b> KQ · CPR <b>${cpr == null ? '—' : k(cpr)}</b>${m.rv ? ' · ROAS <b>' + (m.rv / Math.max(1, m.s)).toFixed(2).replace('.', ',') + 'x</b>' : ''}`;
+}
 function sumHours(H, from, to) { const m = emptyM(); Object.keys(H).forEach(t => { t = +t; if (t >= from && t < to) addInto(m, H[t]); }); return fin(m); }
 async function mountBudgetImpact(box, ent, list) {
   const mine = r => BUDGET_EV.has(r.event_type) && (ent.lvl === 'campaign' || !r.object_id || String(r.object_id) === String(ent.id));
@@ -4143,8 +4157,12 @@ async function mountBudgetImpact(box, ent, list) {
     const bFrom = Math.max(h0 - span * HOUR, prev ? Math.ceil(prev / HOUR) * HOUR : 0);
     const hBefore = Math.round((h0 - bFrom) / HOUR);
     const dayOf = t => new Date(t + 7 * HOUR).toISOString().slice(0, 10);
-    const H = await loadHourlyEnt(ent, dayOf(bFrom || h0), vnDay(0));
+    const bts = [...box.querySelectorAll('[data-bts]')].map(r => +r.dataset.bts).filter(isFinite);
+    const oldest = Math.min(bFrom || h0, ...bts.filter(t => t > Date.now() - 31 * 24 * HOUR));
+    const H = await loadHourlyEnt(ent, dayOf(oldest), vnDay(0));
     if (!host.isConnected) return;
+    box.querySelectorAll('[data-bts]').forEach(r => { const sl = r.querySelector('.bsnap'); if (sl) sl.innerHTML = snapHtml(snapAt(H, +r.dataset.bts)); });
+    const snapLine = `<div class="xs" style="margin-top:6px">${snapHtml(snapAt(H, ts))}</div>`;
     const A = sumHours(H, h0, now + HOUR), B = hBefore > 0 ? sumHours(H, bFrom, h0) : null;
     const cpr = m => m && m.r ? m.s / m.r : null;
     const cA = cpr(A), cB = cpr(B);
@@ -4166,7 +4184,7 @@ async function mountBudgetImpact(box, ent, list) {
     const n24 = evs.filter(r => ts - Date.parse(r.event_time) < 24 * HOUR).length;
     const warn = n24 >= 2 ? `<div class="xs bad" style="margin-top:6px">⚠️ Đổi ${n24} lần trong 24h — kết quả khó đánh giá và Meta phải học lại sau mỗi lần đổi.</div>` : '';
     const note = `<div class="xs faint" style="margin-top:6px">So với ${B ? hBefore + ' giờ ngay trước lúc đổi' + (prev && bFrom > h0 - span * HOUR ? ' (tính từ lần đổi trước đó)' : '') : 'trước lúc đổi (không có số liệu)'} · giờ có lần đổi tính vào "sau" · khung giờ khác nhau nên chỉ để tham khảo.</div>`;
-    host.innerHTML = head + `<div class="sm" style="margin-top:6px">${verdict}</div>` + table + warn + note;
+    host.innerHTML = head + snapLine + `<div class="sm" style="margin-top:6px">${verdict}</div>` + table + warn + note;
   } catch (e) { if (host.isConnected) host.innerHTML = head + `<div class="xs bad" style="margin-top:6px">Chưa tải được số liệu theo giờ: ${esc(e.message || '')}</div>`; }
 }
 function mountBreakdown(ent, K) {
