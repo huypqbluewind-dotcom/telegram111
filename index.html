@@ -132,7 +132,7 @@ label.fl{display:block;font-size:12px;font-weight:700;margin:12px 0 5px}
 
 /* bottom nav */
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:50;background:rgba(15,23,42,.96);backdrop-filter:blur(10px);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
-.nav .in{max-width:760px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
+.nav .in{max-width:760px;margin:0 auto;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
 .nav button{padding:8px 2px 9px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10.5px;font-weight:600;color:var(--faint);position:relative}
 .nav button .i{font-size:19px;line-height:1.1;filter:grayscale(1);opacity:.75}
 .nav button.on{color:var(--foreground)} .nav button.on .i{filter:none;opacity:1}
@@ -767,6 +767,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
   </div>
 
   <!-- ===================== TAB: CÀI ĐẶT ===================== -->
+  <section id="v-lenqc" class="hidden"></section>
   <section id="v-tik" class="hidden"></section>
   <section id="v-set" class="hidden"></section>
 </main>
@@ -776,6 +777,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
 <nav class="nav"><div class="in">
   <button data-tab="todo" class="on"><span class="i">🎯</span>Việc cần làm<span id="navBadge" class="badge hidden">0</span></button>
   <button data-tab="perf"><span class="i">📊</span>Quản lý QC</button>
+  <button data-tab="lenqc"><span class="i">🚀</span>Lên QC</button>
   <button data-tab="log"><span class="i">🗒️</span>Nhật ký</button>
   <button data-tab="pbi"><span class="i">📈</span>Power BI</button>
   <button data-tab="set"><span class="i">⚙️</span>Cài đặt</button>
@@ -4640,6 +4642,7 @@ function renderSettings() {
       <div class="acts"><button class="btn p" data-act="saveToken">Lưu & tải dữ liệu</button>${tok ? '<button class="btn" data-act="delToken">Xoá token</button>' : ''}<button class="btn ghost" data-act="startDemo">Dữ liệu mẫu</button></div>
       <div class="hint">Nên dùng <b>System User token</b> (Business Settings → System users) với quyền ads_read + ads_management để token không hết hạn sau 60 ngày.</div></div>
 
+    ${navSettingsHtml()}
     ${tikSettingsHtml()}
 
     <div class="h2">👁 Dự án hiển thị</div>
@@ -4951,7 +4954,7 @@ function syncViews() {
   document.body.classList.toggle('tik', tik);
   document.body.classList.toggle('wide', currentTab === 'perf' || showTik);
   $('v-tik').classList.toggle('hidden', !showTik);
-  ['todo', 'perf', 'log', 'set'].forEach(t => $('v-' + t).classList.toggle('hidden', showTik || t !== currentTab));
+  ['todo', 'perf', 'log', 'set', 'lenqc'].forEach(t => $('v-' + t).classList.toggle('hidden', showTik || t !== currentTab));
   $('pbiWrap').classList.toggle('hidden', showTik || currentTab !== 'pbi');
   return showTik;
 }
@@ -4963,9 +4966,36 @@ function switchTab(tab) {
   if (tab === 'perf') renderPerf();
   if (tab === 'log') renderLog();
   if (tab === 'set') renderSettings();
+  if (tab === 'lenqc') { loadLenQC(); if (window.LENQC) LENQC.render(); }
   renderBulk();
   window.scrollTo({ top: 0 });
 }
+// ---------- TAB LÊN QC: mã chỉ chạy khi mở tab (nằm trong khối text/plain có id lenqc-src ở cuối file) ----------
+function loadLenQC() {
+  if (window.LENQC) return;
+  const src = document.getElementById('lenqc-src'); if (!src) return;
+  const s = document.createElement('script'); s.textContent = src.textContent; document.body.appendChild(s);
+}
+// ---------- THANH MENU DƯỚI: bật/tắt Power BI, Lên QC ----------
+function navOpts() { return Object.assign({ pbi: true, lenqc: true }, LS.get('ao_nav', {}) || {}); }
+function applyNav() {
+  const o = navOpts();
+  document.querySelectorAll('.nav button[data-tab]').forEach(b => { const t = b.dataset.tab; if (t === 'pbi' || t === 'lenqc') b.classList.toggle('hidden', !o[t]); });
+  if ((currentTab === 'pbi' && !o.pbi) || (currentTab === 'lenqc' && !o.lenqc)) switchTab('todo');
+}
+function navSettingsHtml() {
+  const o = navOpts();
+  return `<div class="h2">📱 Thanh menu dưới</div><div class="card">
+    <label class="row between" style="padding:6px 0"><span><b>Power BI</b><br><span class="xs muted">Báo cáo theo tháng, kế hoạch ngân sách</span></span><input type="checkbox" data-navopt="pbi" ${o.pbi ? 'checked' : ''} style="width:20px;height:20px"></label>
+    <label class="row between" style="padding:6px 0;border-top:1px solid var(--border)"><span><b>Lên QC</b><br><span class="xs muted">Lên quảng cáo từ Google Sheet (GD)</span></span><input type="checkbox" data-navopt="lenqc" ${o.lenqc ? 'checked' : ''} style="width:20px;height:20px"></label>
+    <div class="hint">Việc cần làm, Quản lý QC, Nhật ký và Cài đặt luôn hiện. Tắt tab nào thì tab đó ẩn khỏi thanh dưới, dữ liệu vẫn giữ nguyên.</div>
+    <div class="acts"><button class="btn" data-act="openLenqcTpl">🚀 Sửa chiến dịch mẫu (Lên QC)</button></div></div>`;
+}
+document.addEventListener('change', e => {
+  const k = e.target && e.target.dataset && e.target.dataset.navopt; if (!k) return;
+  const o = navOpts(); o[k] = e.target.checked; LS.set('ao_nav', o); applyNav();
+});
+applyNav();
 
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
@@ -5035,6 +5065,7 @@ document.addEventListener('click', ev => {
     case 'tikToSettings': switchTab('set'); break;
     case 'tikDemo': TIK.demo = true; TIK.data = null; TIK.err = ''; if (currentProject !== 'TIK') { currentProject = 'TIK'; LS.set('ao_project', 'TIK'); } closeSheet(); renderAll(); fetchTik(); if (currentTab === 'set') switchTab('todo'); break;
     case 'tikSaveCfg': tikSaveCfg(); break;
+    case 'openLenqcTpl': switchTab('lenqc'); if (window.LENQC) LENQC.openTemplate(); break;
     case 'tikDelCfg': LS.del('ao_tik'); TIK.demo = false; TIK.data = null; TIK.err = ''; toast('Đã xoá kết nối TikTok'); renderSettings(); break;
     case 'tikYes': { const f = window._tikPending; window._tikPending = null; if (f) f(); break; }
     case 'tikSave': tikSave(); break;
@@ -5887,6 +5918,445 @@ if (document.readyState === 'loading') {
     }
 
     // Power BI loads lazily when user clicks the tab (see switchTab)
+</script>
+<script type="text/plain" id="lenqc-src">
+// =====================================================================
+//  LÊN QC TỪ GOOGLE SHEET (dự án GD) — chỉ chạy khi mở tab "Lên QC"
+//  Luồng mỗi dòng: ghi "Đang lên…" → tải media Drive→Meta (qua Worker) → tạo creative
+//  → chép chiến dịch + nhóm từ chiến dịch mẫu (không kèm quảng cáo) → tạo quảng cáo TẠM DỪNG → ghi "Đã lên".
+//  Lỗi giữa chừng: xoá chiến dịch vừa tạo, ghi "Lỗi: …". Gặp lại dòng "Đang lên…": tìm trên Meta, làm nốt.
+// =====================================================================
+(function () {
+  const LQ = window.LENQC = {};
+  const DEF = {
+    script: '', key: '', worker: '', workerKey: '',
+    template: '120251149777930086', act: 'act_911917197675543',
+    tabs: [{ name: 'Content 5-7', prefix: 'LINGS_CVS_HUYPQ' }, { name: 'Content 1-2', prefix: 'TRUONGCHUYEN_CVS_HUYPQ' }]
+  };
+  const cfg = () => { const c = Object.assign({}, DEF, LS.get('ao_lenqc', {}) || {}); if (!Array.isArray(c.tabs) || !c.tabs.length) c.tabs = DEF.tabs; return c; };
+  const ST = { view: 'list', tab: 0, rows: null, loading: false, err: '', run: null, stop: false, tpl: null, edit: null, last: LS.get('ao_lenqc_last', null) };
+  const STEPS = [['media', 'Tải ảnh/video từ Drive lên Meta'], ['creative', 'Tạo nội dung quảng cáo (kiểm tra Page)'], ['campaign', 'Tạo chiến dịch + nhóm từ mẫu'], ['ad', 'Tạo quảng cáo (tạm dừng)'], ['sheet', 'Ghi "Đã lên" vào sheet']];
+  const OPT_FEATURES = ['inline_comment', 'image_brightness_and_contrast', 'enhance_cta', 'image_touchups', 'text_optimizations', 'image_templates', 'image_uncrop', 'video_auto_crop', 'adapt_to_placement', 'description_automation', 'add_text_overlay', 'music'];
+  const FB_POS = [['feed', 'Bảng tin'], ['search', 'Tìm kiếm'], ['profile_feed', 'Trang cá nhân'], ['notification', 'Thông báo'], ['marketplace', 'Marketplace'], ['video_feeds', 'Video'], ['story', 'Tin'], ['facebook_reels', 'Reels'], ['instream_video', 'Trong video'], ['right_hand_column', 'Cột phải']];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const box = () => $('v-lenqc');
+  const ddmmyy = () => { const d = vnDay(0); return d.slice(8, 10) + d.slice(5, 7) + d.slice(2, 4); };
+  const ddmm = () => { const d = vnDay(0); return d.slice(8, 10) + '/' + d.slice(5, 7); };
+  const driveId = u => { const m = String(u || '').match(/\/d\/([\w-]{10,})/) || String(u || '').match(/[?&]id=([\w-]{10,})/); return m ? m[1] : ''; };
+  const pageId = s => { const m = String(s || '').match(/(\d{6,})\s*$/); return m ? m[1] : ''; };
+  const pageName = s => String(s || '').split('|')[0].trim();
+
+  // ---------- gọi Apps Script (cửa đọc/ghi sheet) ----------
+  async function gs(action, data) {
+    const c = cfg(); if (!c.script) throw new Error('Chưa nhập địa chỉ Apps Script (mục ⚙️ Cấu hình)');
+    let r; try { r = await fetch(c.script, { method: 'POST', body: JSON.stringify(Object.assign({ action, key: c.key }, data || {})) }); }
+    catch (e) { throw new Error('Không kết nối được Apps Script (' + e.message + ')'); }
+    const j = await r.json().catch(() => ({ ok: false, error: 'Apps Script trả về dữ liệu lạ — kiểm tra đã Deploy đúng "Bất kỳ ai" chưa' }));
+    if (!j.ok) throw new Error(j.error || 'Apps Script báo lỗi');
+    return j;
+  }
+  // ---------- gọi Meta ----------
+  function metaMsg(e) {
+    const m = e.error_user_msg || e.message || 'Meta báo lỗi';
+    if (e.code === 17 || e.code === 4 || e.code === 80004 || e.code === 613) return 'Meta đang giới hạn tần suất gọi API, thử lại sau 15–60 phút';
+    if (e.code === 190) return 'Token Meta hết hạn hoặc sai — nhập lại token trong Cài đặt';
+    if (/page/i.test(m) && (e.code === 200 || e.code === 10 || /permission|quyền/i.test(m))) return 'Không có quyền chạy quảng cáo cho Page này từ tài khoản quảng cáo — gán Page cho tài khoản trong Business Manager (' + m + ')';
+    return m;
+  }
+  async function mget(path, params) {
+    const q = new URLSearchParams(Object.assign({ access_token: getToken() }, params || {}));
+    const r = await fetch(GRAPH + path + '?' + q.toString()); const j = await r.json().catch(() => ({}));
+    if (j.error) { const e = new Error(metaMsg(j.error)); e.meta = j.error; throw e; } return j;
+  }
+  async function mpost(path, params) {
+    const b = new URLSearchParams({ access_token: getToken() });
+    Object.entries(params || {}).forEach(([k, v]) => { if (v !== undefined) b.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v)); });
+    const r = await fetch(GRAPH + path, { method: 'POST', body: b }); const j = await r.json().catch(() => ({}));
+    if (j.error) { const e = new Error(metaMsg(j.error)); e.meta = j.error; throw e; } return j;
+  }
+  // ---------- Worker: Drive → Meta ----------
+  async function driveToMeta(fileId, act) {
+    const c = cfg(); if (!c.worker) throw new Error('Chưa nhập địa chỉ Worker tải file (mục ⚙️ Cấu hình)');
+    let r; try { r = await fetch(c.worker + '/drive-to-meta', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-key': c.workerKey }, body: JSON.stringify({ file_id: fileId, act, token: getToken() }) }); }
+    catch (e) { throw new Error('Không kết nối được Worker (' + e.message + ')'); }
+    const j = await r.json().catch(() => ({}));
+    if (j.code !== 0) throw new Error(j.message || ('Worker lỗi ' + r.status));
+    return j;
+  }
+  async function waitVideo(id, onTick) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 240e3) {
+      const v = await mget(id, { fields: 'status,picture,thumbnails{uri,is_preferred}' });
+      const st = (v.status || {}).video_status;
+      if (st === 'ready') { const th = ((v.thumbnails || {}).data || []); const p = th.find(x => x.is_preferred) || th[0]; return (p && p.uri) || v.picture; }
+      if (st === 'error') throw new Error('Meta không xử lý được video này (định dạng hoặc độ dài)');
+      onTick && onTick(Math.round((Date.now() - t0) / 1000)); await sleep(5000);
+    }
+    throw new Error('Meta chưa xử lý xong video sau 4 phút — thử lại sau');
+  }
+  // ---------- chiến dịch mẫu ----------
+  async function loadTemplate(force) {
+    if (ST.tpl && !force && Date.now() - ST.tpl.at < 5 * 60e3) return ST.tpl;
+    const c = cfg();
+    const camp = await mget(c.template, { fields: 'id,name,effective_status,objective,account_id' });
+    if (/DELETED|ARCHIVED/.test(camp.effective_status || '')) throw new Error('Chiến dịch mẫu đã bị xoá/lưu trữ');
+    const as = await mget(c.template + '/adsets', { fields: 'id,name,daily_budget,lifetime_budget,targeting,optimization_goal,promoted_object', limit: 5 });
+    const adset = (as.data || [])[0]; if (!adset) throw new Error('Chiến dịch mẫu không có nhóm quảng cáo');
+    let cta = 'SIGN_UP';
+    try { const ads = await mget(c.template + '/ads', { fields: 'creative{call_to_action_type}', limit: 1 }); cta = (((ads.data || [])[0] || {}).creative || {}).call_to_action_type || cta; } catch (e) { /* giữ mặc định */ }
+    ST.tpl = { at: Date.now(), camp, adset, cta, act: 'act_' + String(camp.account_id || c.act).replace(/^act_/, '') };
+    return ST.tpl;
+  }
+  function tplSummary(t) {
+    const tg = t.adset.targeting || {}, aa = ((tg.targeting_automation || {}).advantage_audience === 1);
+    const age = aa && tg.age_range ? tg.age_range.join('–') + ' (gợi ý)' : (tg.age_min || 18) + '–' + (tg.age_max || 65);
+    const pl = tg.publisher_platforms ? tg.publisher_platforms.join(', ') : 'Meta tự quản lý';
+    return `${esc(t.camp.objective === 'OUTCOME_SALES' ? 'Doanh số' : (t.camp.objective || ''))} · ${vnd(+t.adset.daily_budget || 0)}/ngày · ${esc(age)} tuổi · ${esc(pl)} · nút ${esc(t.cta)}`;
+  }
+  // ---------- tạo creative (tắt tính năng tự sửa của Meta, bỏ dần tính năng Meta không nhận) ----------
+  async function createCreative(act, name, spec) {
+    let feats = OPT_FEATURES.slice();
+    for (let i = 0; i < 8; i++) {
+      const dof = feats.length ? { creative_features_spec: Object.fromEntries(feats.map(f => [f, { enroll_status: 'OPT_OUT' }])) } : undefined;
+      try { return await mpost(act + '/adcreatives', { name, object_story_spec: spec, degrees_of_freedom_spec: dof }); }
+      catch (e) {
+        const m = ((e.meta || {}).message || '') + ' ' + ((e.meta || {}).error_user_msg || '');
+        const bad = feats.filter(f => m.includes(f));
+        if (bad.length) { feats = feats.filter(f => !bad.includes(f)); continue; }
+        if (/creative_features_spec|degrees_of_freedom/i.test(m) && feats.length > 3) { feats = ['inline_comment', 'image_brightness_and_contrast', 'enhance_cta']; continue; }
+        throw e;
+      }
+    }
+    throw new Error('Không tạo được nội dung quảng cáo');
+  }
+  // ---------- tên chiến dịch ----------
+  async function findCampaigns(act, base) {
+    const j = await mget(act + '/campaigns', { fields: 'id,name,created_time,effective_status', filtering: JSON.stringify([{ field: 'name', operator: 'CONTAIN', value: base }]), limit: 100 });
+    return (j.data || []).filter(x => x.name === base || new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_\\d+$').test(x.name));
+  }
+  const nextName = (base, list) => { const s = new Set(list.map(x => x.name)); if (!s.has(base)) return base; let i = 2; while (s.has(base + '_' + i)) i++; return base + '_' + i; };
+  const ptime = t => Date.parse(String(t || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));   // Meta trả "+0700" → Safari/iPhone cần "+07:00"
+  const isToday = t => { const v = ptime(t); return isFinite(v) && new Date(v + 7 * 3600e3).toISOString().slice(0, 10) === vnDay(0); };
+  const copiedId = (j, type) => j['copied_' + type + '_id'] || (((j.ad_object_ids || []).find(x => x.ad_object_type === type) || {}).copied_id) || '';
+
+  // ---------- lên 1 dòng ----------
+  async function processRow(it) {
+    const r = it.r, c = cfg(), tab = c.tabs[ST.tab];
+    const step = (k, s, txt) => { it.steps[k] = { s, txt }; renderRun(); };
+    let createdCamp = '';
+    try {
+      it.state = 'run'; renderRun();
+      await gs('update', { tab: tab.name, code: r.code, status: 'Đang lên…' });
+      const tpl = await loadTemplate(); const act = tpl.act;
+      const pid = pageId(r.page); if (!pid) throw new Error('Cột Page không có ID hợp lệ');
+      const fid = driveId(r.media); if (!fid) throw new Error('Link media không phải link file Google Drive');
+      if (!/^https?:\/\/[^\s]+\.[^\s]+$/i.test(r.link)) throw new Error('Link đích không hợp lệ (cần bắt đầu bằng https://)');
+      const base = ddmmyy() + '_' + tab.prefix + '_' + r.code;
+      const same = await findCampaigns(act, base);
+      let name = nextName(base, same), campId = '', adsetId = '';
+      if (/^đang lên/i.test(r.status)) {   // lần trước bị gián đoạn → tìm lại để làm nốt
+        const prev = same.filter(x => isToday(x.created_time) && !/DELETED|ARCHIVED/.test(x.effective_status)).sort((a, b) => ptime(b.created_time) - ptime(a.created_time))[0];
+        if (prev) {
+          const ads = await mget(prev.id + '/ads', { fields: 'id', limit: 5 });
+          if ((ads.data || []).length) { it.name = prev.name; it.campId = prev.id; it.adId = ads.data[0].id; STEPS.forEach(([k]) => step(k, 'ok', 'Đã có từ lần trước')); await gs('update', { tab: tab.name, code: r.code, status: 'Đã lên ' + ddmm(), note: 'Chiến dịch ' + prev.id + ' · QC ' + ads.data[0].id }); it.state = 'ok'; return; }
+          name = prev.name; campId = prev.id;
+          const as = await mget(prev.id + '/adsets', { fields: 'id', limit: 5 }); adsetId = ((as.data || [])[0] || {}).id || '';
+        }
+      }
+      it.name = name;
+      // 1. media
+      step('media', 'run', 'Đang tải từ Drive…');
+      const up = await driveToMeta(fid, act);
+      let media;
+      if (up.kind === 'video') {
+        step('media', 'run', 'Meta đang xử lý video…');
+        const thumb = await waitVideo(up.video_id, s => step('media', 'run', 'Meta đang xử lý video (' + s + ' giây)…'));
+        media = { kind: 'video', id: up.video_id, thumb };
+      } else media = { kind: 'image', hash: up.hash };
+      step('media', 'ok', media.kind === 'video' ? 'Đã tải video' : 'Đã tải ảnh');
+      // 2. creative (bước này cũng kiểm tra quyền Page trước khi tạo chiến dịch)
+      step('creative', 'run');
+      const cta = { type: tpl.cta, value: { link: r.link } };
+      const spec = media.kind === 'image'
+        ? { page_id: pid, link_data: { link: r.link, message: r.text, name: r.headline, image_hash: media.hash, call_to_action: cta } }
+        : { page_id: pid, video_data: { video_id: media.id, message: r.text, title: r.headline, image_url: media.thumb, call_to_action: cta } };
+      const cr = await createCreative(act, name, spec);
+      step('creative', 'ok');
+      // 3. chiến dịch + nhóm
+      step('campaign', 'run');
+      if (!campId) {
+        const j = await mpost(tpl.camp.id + '/copies', { deep_copy: false, status_option: 'ACTIVE' });
+        campId = copiedId(j, 'campaign'); if (!campId) throw new Error('Meta không trả về ID chiến dịch mới');
+        createdCamp = campId;
+        await mpost(campId, { name });
+      }
+      if (!adsetId) {
+        const j = await mpost(tpl.adset.id + '/copies', { campaign_id: campId, deep_copy: false, status_option: 'ACTIVE' });
+        adsetId = copiedId(j, 'adset'); if (!adsetId) throw new Error('Meta không trả về ID nhóm mới');
+        await mpost(adsetId, { name });
+      }
+      step('campaign', 'ok');
+      // 4. quảng cáo
+      step('ad', 'run');
+      const ad = await mpost(act + '/ads', { name, adset_id: adsetId, creative: { creative_id: cr.id }, status: 'PAUSED' });
+      step('ad', 'ok'); createdCamp = '';
+      it.campId = campId; it.adId = ad.id;
+      // 5. sheet
+      step('sheet', 'run');
+      await gs('update', { tab: tab.name, code: r.code, status: 'Đã lên ' + ddmm(), note: name + '\nChiến dịch ' + campId + ' · QC ' + ad.id });
+      step('sheet', 'ok'); it.state = 'ok';
+    } catch (e) {
+      it.state = 'err'; it.msg = e.message || String(e);
+      if (createdCamp) { try { await mpost(createdCamp, { status: 'DELETED' }); it.msg += ' (đã dọn chiến dịch tạo dở)'; } catch (x) { it.msg += ' (chưa dọn được chiến dịch ' + createdCamp + ')'; } }
+      try { await gs('update', { tab: tab.name, code: r.code, status: 'Lỗi: ' + it.msg.slice(0, 180) }); } catch (x) { /* sheet lỗi: vẫn báo trong app */ }
+      Object.keys(it.steps).forEach(k => { if (it.steps[k].s === 'run') it.steps[k].s = 'err'; });
+    }
+    renderRun();
+  }
+  async function startRun() {
+    if (ST.run && !ST.run.done) return toast('Đang lên ads, chờ lượt này xong', 'err');
+    const rows = (ST.rows || []).filter(r => !(r.missing || []).length && !r.error);
+    if (!rows.length) return toast('Không có dòng nào sẵn sàng', 'err');
+    if (!getToken()) return toast('Chưa có token Meta', 'err');
+    ST.stop = false; ST.view = 'run';
+    ST.run = { at: Date.now(), tab: cfg().tabs[ST.tab].name, items: rows.map(r => ({ r, steps: {}, state: 'wait', msg: '' })), done: false };
+    let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch (e) { /* trình duyệt không hỗ trợ */ }
+    renderRun();
+    try {
+      await loadTemplate(true);
+      for (const it of ST.run.items) { if (ST.stop) break; await processRow(it); if (ST.stop) break; await sleep(2500); }
+    } catch (e) { toast(e.message, 'err', 6000); }
+    try { lock && lock.release(); } catch (e) { /* bỏ qua */ }
+    ST.run.done = true; ST.view = 'result';
+    const sum = { at: ST.run.at, tab: ST.run.tab, ok: ST.run.items.filter(i => i.state === 'ok').length, err: ST.run.items.filter(i => i.state === 'err').length, skip: ST.run.items.filter(i => i.state === 'wait').length };
+    ST.last = sum; LS.set('ao_lenqc_last', sum);
+    ST.rows = null; render();
+  }
+
+  // ---------- giao diện ----------
+  const stateTag = s => s === 'ok' ? '<span class="pill live">Xong</span>' : s === 'err' ? '<span class="pill err">Lỗi</span>' : s === 'run' ? '<span class="pill" style="color:var(--blue)">Đang chạy</span>' : '<span class="pill">Chờ</span>';
+  function cfgHtml() {
+    const c = cfg();
+    return `<div class="card" style="margin-top:12px"><b>⚙️ Cấu hình lên ads</b>
+      <label class="fl">Địa chỉ Apps Script (Web app)</label><input id="lqScript" class="field" value="${esc(c.script)}" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off">
+      <label class="fl">Mã khoá Apps Script</label><input id="lqKey" class="field" type="password" value="${esc(c.key)}" placeholder="Giống KEY trong Apps Script">
+      <label class="fl">ID chiến dịch mẫu</label><input id="lqTpl" class="field num" value="${esc(c.template)}">
+      ${c.tabs.map((t, i) => `<label class="fl">Tab sheet ${i + 1} · phần cố định trong tên</label><div class="row"><input class="field" data-lqtab="${i}" value="${esc(t.name)}"><input class="field" data-lqpre="${i}" value="${esc(t.prefix)}"></div>`).join('')}
+      <label class="fl">Địa chỉ Worker tải file (Drive → Meta)</label><input id="lqWorker" class="field" value="${esc(c.worker)}" placeholder="https://meta-drive-bridge.tenban.workers.dev" autocapitalize="off" autocorrect="off">
+      <label class="fl">Mã khoá Worker (APP_KEY)</label><input id="lqWkey" class="field" type="password" value="${esc(c.workerKey)}" placeholder="Giống APP_KEY đặt trong Worker">
+      <div id="lqCfgOut" class="hint"></div>
+      <div class="acts"><button class="btn p" data-lq="saveCfg">Lưu & kiểm tra</button><button class="btn" data-lq="closeCfg">Đóng</button></div></div>`;
+  }
+  function render() {
+    const el = box(); if (!el) return;
+    if (ST.view === 'run' || ST.view === 'result') return renderRun();
+    if (ST.view === 'tpl') return renderTpl();
+    const c = cfg(), ready = c.script && c.key && c.worker;
+    const t = ST.tpl;
+    const rows = ST.rows || [];
+    const ok = rows.filter(r => !(r.missing || []).length && !r.error), bad = rows.filter(r => (r.missing || []).length || r.error);
+    const card = r => {
+      const miss = (r.missing || []).length || r.error, fid = driveId(r.media);
+      return `<div class="card" style="margin-top:10px;${miss ? 'border-color:var(--kill-bd);background:var(--kill-bg)' : ''}">
+        <div class="row" style="gap:10px;align-items:flex-start">
+          <div style="width:64px;height:64px;border-radius:8px;background:var(--secondary);flex:none;overflow:hidden;display:grid;place-items:center" class="xs faint">${fid ? `<img src="https://drive.google.com/thumbnail?id=${esc(fid)}&sz=w160" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : 'Không có'}</div>
+          <div class="grow">
+            <div class="row" style="gap:6px">${miss ? '<span class="pill err">' + (r.error ? 'Lỗi' : 'Thiếu thông tin') + '</span>' : '<span class="pill live">Sẵn sàng</span>'}<span class="xs faint">Dòng ${r.row}${/^đang lên/i.test(r.status) ? ' · lần trước bị gián đoạn' : ''}</span></div>
+            <div class="b sm" style="margin-top:3px;word-break:break-all">${esc(ddmmyy() + '_' + c.tabs[ST.tab].prefix + '_' + (r.code || '?'))}</div>
+            ${miss ? `<div class="sm bad b">${r.error ? esc(r.error) : 'Thiếu: ' + esc(r.missing.join(', '))}</div>` : `<div class="sm clamp2">${esc(r.headline)}</div>`}
+          </div></div>
+        ${miss ? '<div class="xs" style="margin-top:6px;color:var(--kill)">Đã tô đỏ ô thiếu và ghi vào cột Trạng thái lên. Bổ sung xong, đổi lại "Đợi".</div>' : `<div class="xs muted" style="margin-top:6px;line-height:1.5">Page: ${esc(pageName(r.page))}<br>Link: ${esc(r.link)}</div><details style="margin-top:4px"><summary class="xs" style="color:var(--blue)">Xem nội dung</summary><div class="xs" style="white-space:pre-wrap;margin-top:4px">${esc(r.text)}</div></details>`}
+      </div>`;
+    };
+    el.innerHTML = `
+      <div class="row between"><div><div class="b lg">Lên ads từ Google Sheet</div><div class="xs muted">Chỉ lên các dòng có cột Trạng thái lên = "Đợi"</div></div><button class="iconbtn" data-lq="openCfg" aria-label="Cấu hình">⚙️</button></div>
+      ${ST.cfgOpen || !ready ? cfgHtml() : ''}
+      ${ST.last ? `<div class="banner info" style="margin-top:12px">Lần lên gần nhất ${esc(new Date(ST.last.at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }))} (${esc(ST.last.tab)}): ${ST.last.ok} đã lên · ${ST.last.err} lỗi${ST.last.skip ? ' · ' + ST.last.skip + ' chưa chạy' : ''}</div>` : ''}
+      <div class="seg" style="margin-top:12px">${c.tabs.map((x, i) => `<button data-lq="tab" data-i="${i}" class="${i === ST.tab ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div>
+      <div class="card" style="margin-top:10px"><div class="row between"><span class="xs muted">Chiến dịch mẫu</span><button class="btn ghost xs" data-lq="openTpl">Sửa mẫu</button></div>
+        <div class="b sm">${t ? esc(t.camp.name) : 'ID ' + esc(c.template)}</div><div class="xs muted">${t ? tplSummary(t) : 'Bấm "Tải danh sách" để đọc mẫu'}</div></div>
+      ${ST.err ? `<div class="banner err" style="margin-top:10px">${esc(ST.err)}</div>` : ''}
+      ${ST.rows ? `<div class="kgrid" style="margin-top:10px;grid-template-columns:repeat(3,1fr)">
+          <div class="kpi"><div class="l">Dòng "Đợi"</div><div class="v num">${rows.length}</div></div>
+          <div class="kpi"><div class="l">Sẵn sàng</div><div class="v num good">${ok.length}</div></div>
+          <div class="kpi"><div class="l">Thiếu / lỗi</div><div class="v num ${bad.length ? 'bad' : ''}">${bad.length}</div></div></div>
+        ${rows.length ? ok.map(card).join('') + bad.map(card).join('') : '<div class="card empty" style="margin-top:10px">Không có dòng nào đang "Đợi" trong tab này.</div>'}
+        <div class="xs faint" style="text-align:center;margin-top:12px">Quảng cáo tạo ra để TẠM DỪNG · chiến dịch và nhóm để BẬT · giữ app mở khi đang lên</div>` : ''}
+      <div class="acts" style="margin-top:12px">
+        <button class="btn ${ST.rows ? '' : 'p'} grow" data-lq="load" ${ST.loading || !ready ? 'disabled' : ''}>${ST.loading ? 'Đang đọc sheet…' : ST.rows ? '⟳ Tải lại' : 'Tải danh sách'}</button>
+        ${ok.length ? `<button class="btn p grow" data-lq="run">Lên ${ok.length} quảng cáo</button>` : ''}
+      </div>`;
+  }
+  function renderRun() {
+    const el = box(); if (!el || !ST.run) return;
+    if (ST.view !== 'run' && ST.view !== 'result') return;
+    const R = ST.run, n = R.items.length, done = R.items.filter(i => i.state === 'ok' || i.state === 'err').length;
+    const res = ST.view === 'result';
+    const okN = R.items.filter(i => i.state === 'ok').length, errN = R.items.filter(i => i.state === 'err').length;
+    const item = it => `<div class="card" style="margin-top:10px;${it.state === 'err' ? 'border-color:var(--kill-bd);background:var(--kill-bg)' : it.state === 'ok' ? 'border-color:var(--scale-bd)' : ''}">
+      <div class="row between" style="gap:8px;align-items:flex-start"><span class="b sm" style="word-break:break-all">${esc(it.name || it.r.code)}</span>${stateTag(it.state)}</div>
+      ${res ? '' : `<div class="xs" style="line-height:1.8;margin-top:4px">${STEPS.map(([k, lbl]) => { const s = it.steps[k] || {}; const ic = s.s === 'ok' ? '<span class="good">✓</span>' : s.s === 'err' ? '<span class="bad">✕</span>' : s.s === 'run' ? '<span style="color:var(--blue)">…</span>' : '<span class="faint">○</span>'; return `<div>${ic} <span class="${s.s ? '' : 'faint'}">${esc(s.txt && s.s !== 'ok' ? s.txt : lbl)}</span></div>`; }).join('')}</div>`}
+      ${it.state === 'err' ? `<div class="sm bad" style="margin-top:4px">${esc(it.msg)}</div><div class="xs muted">Cột Trạng thái lên đã ghi "Lỗi: …". Sửa xong đổi lại "Đợi".</div>` : ''}
+      ${res && it.state === 'ok' ? `<div class="xs muted" style="margin-top:2px">Quảng cáo đang TẠM DỪNG · Page ${esc(pageName(it.r.page))}</div><div class="acts"><button class="btn p grow" data-lq="activate" data-ad="${esc(it.adId)}">Bật quảng cáo</button><a class="btn grow" style="text-align:center" target="_blank" rel="noopener" href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${esc(cfg().act.replace('act_', ''))}&selected_campaign_ids=${esc(it.campId)}">Mở Ads Manager</a></div>` : ''}
+      ${res && it.state === 'wait' ? '<div class="xs muted">Chưa chạy (đã dừng) — vẫn giữ "Đợi" trong sheet.</div>' : ''}
+    </div>`;
+    el.innerHTML = res
+      ? `<div class="b lg">Kết quả lên ads</div><div class="xs muted">${esc(R.tab)} · ${esc(new Date(R.at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }))}</div>
+        <div class="kgrid" style="margin-top:10px;grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="l">Đã lên</div><div class="v num good">${okN}</div></div><div class="kpi"><div class="l">Lỗi</div><div class="v num ${errN ? 'bad' : ''}">${errN}</div></div><div class="kpi"><div class="l">Chưa chạy</div><div class="v num">${n - okN - errN}</div></div></div>
+        ${R.items.map(item).join('')}
+        <div class="acts" style="margin-top:12px"><button class="btn p grow" data-lq="back">Xong</button></div>`
+      : `<div class="b lg">Đang lên ads…</div><div class="xs muted">${esc(R.tab)} · giữ app mở, không khoá màn hình</div>
+        <div class="card" style="margin-top:10px"><div class="row between sm"><b>Tiến độ</b><span class="muted">${done} / ${n} quảng cáo</span></div><div class="bar" style="margin-top:8px"><i style="width:${n ? Math.round(done / n * 100) : 0}%"></i></div></div>
+        ${R.items.map(item).join('')}
+        <div class="banner warn" style="margin-top:10px">Lên lần lượt từng dòng, nghỉ vài giây giữa các dòng. Nếu app bị đóng, mở lại và bấm "Lên" lần nữa — app làm nốt, không tạo trùng.</div>
+        <div class="acts" style="margin-top:12px"><button class="btn grow" data-lq="stop" style="color:var(--kill)" ${ST.stop ? 'disabled' : ''}>${ST.stop ? 'Sẽ dừng sau dòng này…' : 'Dừng sau dòng này'}</button></div>`;
+  }
+  // ---------- sửa chiến dịch mẫu ----------
+  function renderTpl() {
+    const el = box(), E = ST.edit; if (!el) return;
+    if (!E) { el.innerHTML = '<div class="card empty">Đang đọc chiến dịch mẫu…</div>'; return; }
+    const tg = E.tg, aa = (tg.targeting_automation || {}).advantage_audience === 1;
+    const ageA = aa && tg.age_range ? tg.age_range : [tg.age_min || 18, tg.age_max || 65];
+    const g = (tg.genders || []).join(',');
+    const geo = tg.geo_locations || {};
+    const chips = [...(geo.countries || []).map(x => ({ t: 'countries', key: x, name: x === 'VN' ? 'Việt Nam' : x })), ...(geo.regions || []).map(x => ({ t: 'regions', key: x.key, name: x.name || x.key })), ...(geo.cities || []).map(x => ({ t: 'cities', key: x.key, name: x.name || x.key }))];
+    const pp = tg.publisher_platforms, fp = new Set(tg.facebook_positions || []);
+    el.innerHTML = `<div class="row between"><div><div class="b lg">Chiến dịch mẫu</div><div class="xs muted">${esc(ST.tpl.camp.name)} · ID ${esc(ST.tpl.camp.id)}</div></div><button class="btn" data-lq="back">Đóng</button></div>
+      <div class="card" style="margin-top:12px">
+        <label class="fl" for="tpBud">Ngân sách nhóm / ngày</label><input id="tpBud" class="field num money" inputmode="numeric" value="${dotFmt(E.budget)}">
+        <label class="fl">Độ tuổi ${aa ? '(gợi ý cho Advantage+ Audience)' : ''}</label>
+        <div class="row"><input id="tpAmin" class="field num" inputmode="numeric" value="${ageA[0]}" aria-label="Tuổi từ"><span class="muted">–</span><input id="tpAmax" class="field num" inputmode="numeric" value="${ageA[1]}" aria-label="Tuổi đến"></div>
+        ${aa ? '<div class="hint">Advantage+ Audience đang bật: Meta coi độ tuổi là gợi ý, vẫn có thể phân phối ngoài khoảng này.</div>' : ''}
+        <label class="fl" for="tpGen">Giới tính</label><select id="tpGen" class="field"><option value="" ${!g ? 'selected' : ''}>Tất cả</option><option value="2" ${g === '2' ? 'selected' : ''}>Nữ</option><option value="1" ${g === '1' ? 'selected' : ''}>Nam</option></select>
+        <label class="fl">Vùng</label>
+        <div class="row wrapf" style="gap:6px">${chips.map(c => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(c.name)} <button data-lq="geoDel" data-t="${c.t}" data-k="${esc(c.key)}" aria-label="Xoá ${esc(c.name)}" style="margin-left:4px">✕</button></span>`).join('') || '<span class="xs bad">Chưa có vùng</span>'}</div>
+        <div class="row" style="margin-top:6px"><input id="tpGeoQ" class="field" placeholder="Tìm tỉnh/thành để thêm…"><button class="btn" data-lq="geoSearch">Tìm</button></div>
+        <div id="tpGeoRes"></div>
+        <label class="fl">Vị trí hiển thị</label>
+        ${pp ? `<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px" class="sm">${FB_POS.map(([k, l]) => `<label class="row" style="gap:6px"><input type="checkbox" data-pos="${k}" ${fp.has(k) ? 'checked' : ''}> ${l}</label>`).join('')}<label class="row" style="gap:6px"><input type="checkbox" id="tpIg" ${pp.includes('instagram') ? 'checked' : ''}> Instagram</label></div>`
+          : '<div class="hint" style="padding:8px;border:1px dashed var(--border);border-radius:8px">Meta tự quản lý vị trí (Advantage+ vị trí) — không chỉnh được ở đây.</div>'}
+        <div class="hint" style="margin-top:10px">Giữ nguyên theo mẫu (sửa trên Ads Manager): mục tiêu, pixel/sự kiện, ghi nhận, giá thầu, tệp tuỳ chỉnh, loại trừ, lịch chạy.</div>
+        <div id="tpOut" class="hint"></div>
+        <div class="acts"><button class="btn p grow" data-lq="tplSave">Kiểm tra & lưu lên Meta</button></div>
+      </div>`;
+  }
+  async function openTpl() {
+    ST.view = 'tpl'; ST.edit = null; render();
+    try { const t = await loadTemplate(true); ST.edit = { budget: +t.adset.daily_budget || 0, tg: JSON.parse(JSON.stringify(t.adset.targeting || {})) }; }
+    catch (e) { toast(e.message, 'err', 6000); ST.view = 'list'; }
+    render();
+  }
+  function readTplForm() {
+    const E = ST.edit, tg = E.tg, aa = (tg.targeting_automation || {}).advantage_audience === 1;
+    const amin = Math.max(13, +$('tpAmin').value || 18), amax = Math.min(65, +$('tpAmax').value || 65);
+    if (amin > amax) throw new Error('Tuổi "từ" lớn hơn tuổi "đến"');
+    if (aa) { tg.age_range = [amin, amax]; tg.age_min = Math.min(tg.age_min || 18, 25); tg.age_max = 65; }
+    else { tg.age_min = amin; tg.age_max = amax; delete tg.age_range; }
+    const g = $('tpGen').value; if (g) tg.genders = [+g]; else delete tg.genders;
+    if (tg.publisher_platforms) {
+      const pos = [...document.querySelectorAll('[data-pos]')].filter(x => x.checked).map(x => x.dataset.pos);
+      const ig = $('tpIg') && $('tpIg').checked;
+      const plats = []; if (pos.length) plats.push('facebook'); if (ig) plats.push('instagram');
+      if (!plats.length) throw new Error('Chọn ít nhất một vị trí hiển thị');
+      tg.publisher_platforms = plats;
+      if (pos.length) tg.facebook_positions = pos; else delete tg.facebook_positions;
+      if (ig && !tg.instagram_positions) tg.instagram_positions = ['stream', 'story', 'reels'];
+      if (!ig) delete tg.instagram_positions;
+    }
+    const g2 = tg.geo_locations || {}; if (!(g2.countries || []).length && !(g2.regions || []).length && !(g2.cities || []).length) throw new Error('Cần ít nhất một vùng');
+    E.budget = +String($('tpBud').value).replace(/\D/g, '') || 0;
+    if (E.budget < 26000) throw new Error('Ngân sách tối thiểu khoảng 26.000đ/ngày');
+    return { daily_budget: E.budget, targeting: tg };
+  }
+  async function saveTpl() {
+    const out = $('tpOut');
+    let p; try { p = readTplForm(); } catch (e) { out.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; return; }
+    out.textContent = 'Đang kiểm tra với Meta…';
+    try {
+      await mpost(ST.tpl.adset.id, Object.assign({ execution_options: ['validate_only'] }, p));
+      await mpost(ST.tpl.adset.id, p);
+      ST.tpl = null; await loadTemplate(true);
+      toast('Đã lưu chiến dịch mẫu', 'ok'); ST.view = 'list'; render();
+    } catch (e) { out.innerHTML = '<span class="bad">Meta từ chối, chưa lưu gì: ' + esc(e.message) + '</span>'; }
+  }
+  async function geoSearch() {
+    const q = ($('tpGeoQ').value || '').trim(), res = $('tpGeoRes'); if (!q) return;
+    res.innerHTML = '<div class="hint">Đang tìm…</div>';
+    try {
+      const j = await mget('search', { type: 'adgeolocation', location_types: JSON.stringify(['region', 'city']), country_code: 'VN', q, limit: 8 });
+      ST.geoRes = j.data || [];
+      res.innerHTML = ST.geoRes.length ? ST.geoRes.map((x, i) => `<button class="btn xs" style="margin:4px 4px 0 0" data-lq="geoAdd" data-i="${i}">+ ${esc(x.name)}${x.type === 'city' ? ' (' + esc(x.region || '') + ')' : ''}</button>`).join('') : '<div class="hint">Không tìm thấy</div>';
+    } catch (e) { res.innerHTML = '<div class="hint bad">' + esc(e.message) + '</div>'; }
+  }
+  function keepForm() { try { const E = ST.edit; E.budget = +String($('tpBud').value).replace(/\D/g, '') || E.budget; } catch (e) { /* bỏ qua */ } }
+
+  // ---------- sự kiện ----------
+  async function load() {
+    ST.loading = true; ST.err = ''; render();
+    try {
+      const c = cfg();
+      const [j] = await Promise.all([gs('list', { tab: c.tabs[ST.tab].name }), loadTemplate().catch(e => { ST.err = 'Chiến dịch mẫu: ' + e.message; })]);
+      ST.rows = j.rows || [];
+    } catch (e) { ST.err = e.message; ST.rows = null; }
+    ST.loading = false; render();
+  }
+  async function saveCfg() {
+    const c = cfg(), out = $('lqCfgOut');
+    c.script = ($('lqScript').value || '').trim(); c.key = ($('lqKey').value || '').trim();
+    c.worker = ($('lqWorker').value || '').trim().replace(/\/+$/, ''); c.workerKey = ($('lqWkey').value || '').trim();
+    if (c.worker && !/^https:\/\/[^\s]+$/.test(c.worker)) { out.innerHTML = '<span class="bad">Địa chỉ Worker phải bắt đầu bằng https://</span>'; return; } c.template = ($('lqTpl').value || '').replace(/\D/g, '') || DEF.template;
+    c.tabs = c.tabs.map((t, i) => ({ name: (document.querySelector(`[data-lqtab="${i}"]`).value || '').trim() || t.name, prefix: (document.querySelector(`[data-lqpre="${i}"]`).value || '').trim() || t.prefix }));
+    if (!/^https:\/\/script\.google\.com\//.test(c.script)) { out.innerHTML = '<span class="bad">Địa chỉ phải là https://script.google.com/…/exec</span>'; return; }
+    LS.set('ao_lenqc', c); ST.tpl = null; out.textContent = 'Đang kiểm tra…';
+    try {
+      const j = await gs('ping'); out.innerHTML = '<span class="good">Kết nối sheet OK</span> (Apps Script v' + esc(j.version || '?') + ')';
+      if (c.worker) { try { const w = await (await fetch(c.worker + '/ping', { headers: { 'x-app-key': c.workerKey } })).json(); out.innerHTML += w.code === 0 ? '<br><span class="good">Worker OK</span>' : '<br><span class="bad">Worker: ' + esc(w.message || 'lỗi') + '</span>'; } catch (e) { out.innerHTML += '<br><span class="bad">Không kết nối được Worker</span>'; } }
+      else out.innerHTML += '<br><span class="bad">Chưa nhập Worker tải file</span>';
+      try { const t = await loadTemplate(true); out.innerHTML += '<br><span class="good">Chiến dịch mẫu OK:</span> ' + esc(t.camp.name); } catch (e) { out.innerHTML += '<br><span class="bad">Chiến dịch mẫu: ' + esc(e.message) + '</span>'; }
+      ST.cfgOpen = false; setTimeout(render, 1500);
+    } catch (e) { out.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
+  }
+  function onClick(ev) {
+    const b = ev.target.closest('[data-lq]'); if (!b) return;
+    const a = b.dataset.lq;
+    if (a === 'tab') { ST.tab = +b.dataset.i; ST.rows = null; ST.err = ''; render(); }
+    else if (a === 'load') load();
+    else if (a === 'run') startRun();
+    else if (a === 'stop') { ST.stop = true; renderRun(); }
+    else if (a === 'back') { ST.view = 'list'; render(); }
+    else if (a === 'openCfg') { ST.cfgOpen = !ST.cfgOpen; render(); }
+    else if (a === 'closeCfg') { ST.cfgOpen = false; render(); }
+    else if (a === 'saveCfg') saveCfg();
+    else if (a === 'openTpl') openTpl();
+    else if (a === 'tplSave') saveTpl();
+    else if (a === 'geoSearch') geoSearch();
+    else if (a === 'geoAdd') {
+      keepForm(); const x = (ST.geoRes || [])[+b.dataset.i]; if (!x) return;
+      const geo = ST.edit.tg.geo_locations = ST.edit.tg.geo_locations || {};
+      const key = x.type === 'city' ? 'cities' : 'regions';
+      geo[key] = (geo[key] || []).filter(y => String(y.key) !== String(x.key)).concat([{ key: String(x.key), name: x.name }]);
+      if ((geo.countries || []).includes('VN')) { geo.countries = geo.countries.filter(c => c !== 'VN'); toast('Đã bỏ "Việt Nam" để chỉ chạy vùng đã chọn', 'info', 4000); }
+      if (!(geo.countries || []).length) delete geo.countries;
+      renderTpl();
+    }
+    else if (a === 'geoDel') {
+      keepForm(); const geo = ST.edit.tg.geo_locations || {}, t = b.dataset.t, k = b.dataset.k;
+      geo[t] = (geo[t] || []).filter(y => String(typeof y === 'object' ? y.key : y) !== k); if (!geo[t].length) delete geo[t];
+      renderTpl();
+    }
+    else if (a === 'activate') {
+      const id = b.dataset.ad; b.disabled = true; b.textContent = 'Đang bật…';
+      mpost(id, { status: 'ACTIVE' }).then(() => { b.textContent = 'Đã bật ✓'; toast('Đã bật quảng cáo — Meta sẽ duyệt trước khi chạy', 'ok', 4000); }).catch(e => { b.disabled = false; b.textContent = 'Bật quảng cáo'; toast(e.message, 'err', 6000); });
+    }
+  }
+  LQ.render = function () {
+    const el = box(); if (!el) return;
+    if (!el.dataset.lqBound) { el.addEventListener('click', onClick); el.dataset.lqBound = '1'; }
+    if (ST.view === 'run' && ST.run && !ST.run.done) return renderRun();
+    render();
+  };
+  LQ.openTemplate = function () { openTpl(); };
+})();
 </script>
 </body>
 </html>
