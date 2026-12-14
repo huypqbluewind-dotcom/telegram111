@@ -5,7 +5,7 @@
  *   › Type: Web app · Execute as: Me · Who has access: Anyone → Deploy → copy địa chỉ /exec dán vào app.
  * - Mỗi lần sửa code này: Deploy › Manage deployments › Edit (bút chì) › Version: New version › Deploy.
  */
-const VERSION = '1.0';
+const VERSION = '1.1';
 const KEY = 'DOI_THANH_MA_BI_MAT_CUA_BAN';        // ⚠️ đổi thành chuỗi bí mật, nhập giống hệt vào app
 const SHEET_ID = '1VBm4t055dDraycaUkf9N-zSUmQ0XO03xRBVDCwT4ikM';
 const HEADER_ROW = 2;                              // dòng tiêu đề cột
@@ -13,6 +13,11 @@ const ALLOWED_TABS = ['Content 5-7', 'Content 1-2'];
 const COLS = {                                     // tìm cột theo TÊN tiêu đề, không theo vị trí
   code: 'Mã content', text: 'Nội dung bài viết', headline: 'CTA', media: 'Link media',
   link: 'Link rút gọn', status: 'Trạng thái lên', page: 'Page'
+};
+// Phương án A: thêm phiên bản 2, 3 cho cùng 1 quảng cáo (không bắt buộc — sheet không có các cột này vẫn chạy)
+const OPT_COLS = {
+  text2: 'Nội dung 2', text3: 'Nội dung 3', headline2: 'Tiêu đề 2', headline3: 'Tiêu đề 3',
+  media2: 'Link media 2', media3: 'Link media 3'
 };
 const REQUIRED = ['code', 'text', 'headline', 'media', 'link', 'page'];
 const LABEL = { code: 'Mã content', text: 'Nội dung', headline: 'Tiêu đề (cột CTA)', media: 'Link media', link: 'Link đích', page: 'Page' };
@@ -49,6 +54,7 @@ function open_(tab) {
     if (i < 0) throw new Error('Không thấy cột "' + COLS[k] + '" ở dòng ' + HEADER_ROW + ' của tab ' + tab);
     idx[k] = i;
   });
+  Object.keys(OPT_COLS).forEach(k => { const i = hdr.indexOf(norm(OPT_COLS[k])); if (i >= 0) idx[k] = i; });
   return { sh, idx };
 }
 
@@ -67,6 +73,7 @@ function list(tab) {
     if (ns !== 'đợi' && ns.indexOf('đang lên') !== 0) return;
     const rowNum = HEADER_ROW + 1 + i, o = { row: rowNum, status: st };
     Object.keys(COLS).forEach(k => { o[k] = String(r[idx[k]] == null ? '' : r[idx[k]]).trim(); });
+    Object.keys(OPT_COLS).forEach(k => { if (idx[k] != null) o[k] = String(r[idx[k]] == null ? '' : r[idx[k]]).trim(); });
     // bỏ tô đỏ ở ô đã bổ sung, tô đỏ ô còn thiếu
     REQUIRED.forEach(k => {
       const cell = sh.getRange(rowNum, idx[k] + 1), isRed = String(bg[i][idx[k]]).toLowerCase() === RED;

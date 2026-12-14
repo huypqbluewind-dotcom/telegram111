@@ -5945,6 +5945,11 @@ if (document.readyState === 'loading') {
   const driveId = u => { const m = String(u || '').match(/\/d\/([\w-]{10,})/) || String(u || '').match(/[?&]id=([\w-]{10,})/); return m ? m[1] : ''; };
   const pageId = s => { const m = String(s || '').match(/(\d{6,})\s*$/); return m ? m[1] : ''; };
   const pageName = s => String(s || '').split('|')[0].trim();
+  // Phương án A: gom phiên bản 1–3 của 1 dòng (ô trống bỏ qua, trùng nhau bỏ qua)
+  const uniq = a => a.map(x => String(x || '').trim()).filter((x, i, arr) => x && arr.indexOf(x) === i);
+  const vers = r => ({ media: uniq([r.media, r.media2, r.media3]), text: uniq([r.text, r.text2, r.text3]), head: uniq([r.headline, r.headline2, r.headline3]) });
+  const isMulti = v => v.media.length > 1 || v.text.length > 1 || v.head.length > 1;
+  const verLabel = v => v.media.length + ' ảnh/video · ' + v.text.length + ' nội dung · ' + v.head.length + ' tiêu đề';
 
   // ---------- gọi Apps Script (cửa đọc/ghi sheet) ----------
   async function gs(action, data) {
@@ -6014,11 +6019,11 @@ if (document.readyState === 'loading') {
     return `${esc(t.camp.objective === 'OUTCOME_SALES' ? 'Doanh số' : (t.camp.objective || ''))} · ${vnd(+t.adset.daily_budget || 0)}/ngày · ${esc(age)} tuổi · ${esc(pl)} · nút ${esc(t.cta)}`;
   }
   // ---------- tạo creative (tắt tính năng tự sửa của Meta, bỏ dần tính năng Meta không nhận) ----------
-  async function createCreative(act, name, spec) {
+  async function createCreative(act, name, spec, feed) {
     let feats = OPT_FEATURES.slice();
     for (let i = 0; i < 8; i++) {
       const dof = feats.length ? { creative_features_spec: Object.fromEntries(feats.map(f => [f, { enroll_status: 'OPT_OUT' }])) } : undefined;
-      try { return await mpost(act + '/adcreatives', { name, object_story_spec: spec, degrees_of_freedom_spec: dof }); }
+      try { return await mpost(act + '/adcreatives', { name, object_story_spec: spec, asset_feed_spec: feed, degrees_of_freedom_spec: dof }); }
       catch (e) {
         const m = ((e.meta || {}).message || '') + ' ' + ((e.meta || {}).error_user_msg || '');
         const bad = feats.filter(f => m.includes(f));
@@ -6049,7 +6054,9 @@ if (document.readyState === 'loading') {
       await gs('update', { tab: tab.name, code: r.code, status: 'Đang lên…' });
       const tpl = await loadTemplate(); const act = tpl.act;
       const pid = pageId(r.page); if (!pid) throw new Error('Cột Page không có ID hợp lệ');
-      const fid = driveId(r.media); if (!fid) throw new Error('Link media không phải link file Google Drive');
+      const V = vers(r), multi = isMulti(V);
+      const fids = V.media.map((u, i) => { const id = driveId(u); if (!id) throw new Error('Link media' + (i ? ' ' + (i + 1) : '') + ' không phải link file Google Drive'); return id; });
+      it.multi = multi ? verLabel(V) : '';
       if (!/^https?:\/\/[^\s]+\.[^\s]+$/i.test(r.link)) throw new Error('Link đích không hợp lệ (cần bắt đầu bằng https://)');
       const base = ddmmyy() + '_' + tab.prefix + '_' + r.code;
       const same = await findCampaigns(act, base);
@@ -6065,22 +6072,37 @@ if (document.readyState === 'loading') {
       }
       it.name = name;
       // 1. media
-      step('media', 'run', 'Đang tải từ Drive…');
-      const up = await driveToMeta(fid, act);
-      let media;
-      if (up.kind === 'video') {
-        step('media', 'run', 'Meta đang xử lý video…');
-        const thumb = await waitVideo(up.video_id, s => step('media', 'run', 'Meta đang xử lý video (' + s + ' giây)…'));
-        media = { kind: 'video', id: up.video_id, thumb };
-      } else media = { kind: 'image', hash: up.hash };
-      step('media', 'ok', media.kind === 'video' ? 'Đã tải video' : 'Đã tải ảnh');
+      const medias = [];
+      for (let i = 0; i < fids.length; i++) {
+        const tag = fids.length > 1 ? ' (' + (i + 1) + '/' + fids.length + ')' : '';
+        step('media', 'run', 'Đang tải từ Drive' + tag + '…');
+        const up = await driveToMeta(fids[i], act);
+        if (up.kind === 'video') {
+          const thumb = await waitVideo(up.video_id, s => step('media', 'run', 'Meta đang xử lý video' + tag + ' (' + s + ' giây)…'));
+          medias.push({ kind: 'video', id: up.video_id, thumb });
+        } else medias.push({ kind: 'image', hash: up.hash });
+      }
+      const nImg = medias.filter(m => m.kind === 'image').length, nVid = medias.length - nImg;
+      step('media', 'ok', 'Đã tải ' + [nImg ? nImg + ' ảnh' : '', nVid ? nVid + ' video' : ''].filter(Boolean).join(' + '));
       // 2. creative (bước này cũng kiểm tra quyền Page trước khi tạo chiến dịch)
       step('creative', 'run');
       const cta = { type: tpl.cta, value: { link: r.link } };
-      const spec = media.kind === 'image'
-        ? { page_id: pid, link_data: { link: r.link, message: r.text, name: r.headline, image_hash: media.hash, call_to_action: cta } }
-        : { page_id: pid, video_data: { video_id: media.id, message: r.text, title: r.headline, image_url: media.thumb, call_to_action: cta } };
-      const cr = await createCreative(act, name, spec);
+      let cr;
+      if (!multi) {
+        const media = medias[0];
+        const spec = media.kind === 'image'
+          ? { page_id: pid, link_data: { link: r.link, message: r.text, name: r.headline, image_hash: media.hash, call_to_action: cta } }
+          : { page_id: pid, video_data: { video_id: media.id, message: r.text, title: r.headline, image_url: media.thumb, call_to_action: cta } };
+        cr = await createCreative(act, name, spec);
+      } else {
+        // Định dạng linh hoạt: Meta tự trộn ảnh/video + nội dung + tiêu đề cho từng người xem
+        const feed = { optimization_type: 'DEGREES_OF_FREEDOM', ad_formats: ['AUTOMATIC_FORMAT'], bodies: V.text.map(t => ({ text: t })), titles: V.head.map(t => ({ text: t })), link_urls: [{ website_url: r.link }], call_to_action_types: [tpl.cta] };
+        const imgs = medias.filter(m => m.kind === 'image'), vids = medias.filter(m => m.kind === 'video');
+        if (imgs.length) feed.images = imgs.map(m => ({ hash: m.hash }));
+        if (vids.length) feed.videos = vids.map(m => ({ video_id: m.id, thumbnail_url: m.thumb }));
+        try { cr = await createCreative(act, name, { page_id: pid }, feed); }
+        catch (e) { if (imgs.length && vids.length) e.message += ' — Meta có thể không nhận trộn ảnh và video trong 1 quảng cáo, thử để cùng 1 loại'; throw e; }
+      }
       step('creative', 'ok');
       // 3. chiến dịch + nhóm
       step('campaign', 'run');
@@ -6161,11 +6183,11 @@ if (document.readyState === 'loading') {
         <div class="row" style="gap:10px;align-items:flex-start">
           <div style="width:64px;height:64px;border-radius:8px;background:var(--secondary);flex:none;overflow:hidden;display:grid;place-items:center" class="xs faint">${fid ? `<img src="https://drive.google.com/thumbnail?id=${esc(fid)}&sz=w160" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : 'Không có'}</div>
           <div class="grow">
-            <div class="row" style="gap:6px">${miss ? '<span class="pill err">' + (r.error ? 'Lỗi' : 'Thiếu thông tin') + '</span>' : '<span class="pill live">Sẵn sàng</span>'}<span class="xs faint">Dòng ${r.row}${/^đang lên/i.test(r.status) ? ' · lần trước bị gián đoạn' : ''}</span></div>
+            <div class="row" style="gap:6px">${miss ? '<span class="pill err">' + (r.error ? 'Lỗi' : 'Thiếu thông tin') + '</span>' : '<span class="pill live">Sẵn sàng</span>'}${isMulti(vers(r)) ? '<span class="pill" style="color:var(--blue)">' + esc(verLabel(vers(r))) + '</span>' : ''}<span class="xs faint">Dòng ${r.row}${/^đang lên/i.test(r.status) ? ' · lần trước bị gián đoạn' : ''}</span></div>
             <div class="b sm" style="margin-top:3px;word-break:break-all">${esc(ddmmyy() + '_' + c.tabs[ST.tab].prefix + '_' + (r.code || '?'))}</div>
             ${miss ? `<div class="sm bad b">${r.error ? esc(r.error) : 'Thiếu: ' + esc(r.missing.join(', '))}</div>` : `<div class="sm clamp2">${esc(r.headline)}</div>`}
           </div></div>
-        ${miss ? '<div class="xs" style="margin-top:6px;color:var(--kill)">Đã tô đỏ ô thiếu và ghi vào cột Trạng thái lên. Bổ sung xong, đổi lại "Đợi".</div>' : `<div class="xs muted" style="margin-top:6px;line-height:1.5">Page: ${esc(pageName(r.page))}<br>Link: ${esc(r.link)}</div><details style="margin-top:4px"><summary class="xs" style="color:var(--blue)">Xem nội dung</summary><div class="xs" style="white-space:pre-wrap;margin-top:4px">${esc(r.text)}</div></details>`}
+        ${miss ? '<div class="xs" style="margin-top:6px;color:var(--kill)">Đã tô đỏ ô thiếu và ghi vào cột Trạng thái lên. Bổ sung xong, đổi lại "Đợi".</div>' : `<div class="xs muted" style="margin-top:6px;line-height:1.5">Page: ${esc(pageName(r.page))}<br>Link: ${esc(r.link)}</div><details style="margin-top:4px"><summary class="xs" style="color:var(--blue)">Xem nội dung</summary>${vers(r).text.map((t, i, a) => `<div class="xs" style="white-space:pre-wrap;margin-top:6px">${a.length > 1 ? '<b>Bản ' + (i + 1) + '</b>\n' : ''}${esc(t)}</div>`).join('')}${vers(r).head.length > 1 ? `<div class="xs" style="margin-top:6px"><b>Tiêu đề:</b> ${vers(r).head.map(esc).join(' · ')}</div>` : ''}</details>`}
       </div>`;
     };
     el.innerHTML = `
@@ -6197,7 +6219,7 @@ if (document.readyState === 'loading') {
       <div class="row between" style="gap:8px;align-items:flex-start"><span class="b sm" style="word-break:break-all">${esc(it.name || it.r.code)}</span>${stateTag(it.state)}</div>
       ${res ? '' : `<div class="xs" style="line-height:1.8;margin-top:4px">${STEPS.map(([k, lbl]) => { const s = it.steps[k] || {}; const ic = s.s === 'ok' ? '<span class="good">✓</span>' : s.s === 'err' ? '<span class="bad">✕</span>' : s.s === 'run' ? '<span style="color:var(--blue)">…</span>' : '<span class="faint">○</span>'; return `<div>${ic} <span class="${s.s ? '' : 'faint'}">${esc(s.txt && s.s !== 'ok' ? s.txt : lbl)}</span></div>`; }).join('')}</div>`}
       ${it.state === 'err' ? `<div class="sm bad" style="margin-top:4px">${esc(it.msg)}</div><div class="xs muted">Cột Trạng thái lên đã ghi "Lỗi: …". Sửa xong đổi lại "Đợi".</div>` : ''}
-      ${res && it.state === 'ok' ? `<div class="xs muted" style="margin-top:2px">Quảng cáo đang TẠM DỪNG · Page ${esc(pageName(it.r.page))}</div><div class="acts"><button class="btn p grow" data-lq="activate" data-ad="${esc(it.adId)}">Bật quảng cáo</button><a class="btn grow" style="text-align:center" target="_blank" rel="noopener" href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${esc(cfg().act.replace('act_', ''))}&selected_campaign_ids=${esc(it.campId)}">Mở Ads Manager</a></div>` : ''}
+      ${res && it.state === 'ok' ? `<div class="xs muted" style="margin-top:2px">${it.multi ? esc(it.multi) + ' · ' : ''}Quảng cáo đang TẠM DỪNG · Page ${esc(pageName(it.r.page))}</div><div class="acts"><button class="btn p grow" data-lq="activate" data-ad="${esc(it.adId)}">Bật quảng cáo</button><a class="btn grow" style="text-align:center" target="_blank" rel="noopener" href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${esc(cfg().act.replace('act_', ''))}&selected_campaign_ids=${esc(it.campId)}">Mở Ads Manager</a></div>` : ''}
       ${res && it.state === 'wait' ? '<div class="xs muted">Chưa chạy (đã dừng) — vẫn giữ "Đợi" trong sheet.</div>' : ''}
     </div>`;
     el.innerHTML = res
