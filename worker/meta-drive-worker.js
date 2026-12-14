@@ -37,7 +37,7 @@ async function driveToMeta(env, b) {
   const len = +(dl.headers.get('content-length') || 0);
   if (len > MAX_BYTES) return out(env, { code: 413, message: 'File quá lớn (' + Math.round(len / 1048576) + 'MB) — tối đa khoảng 95MB, hãy nén lại' });
   const disp = dl.headers.get('content-disposition') || '';
-  let name = (disp.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (disp.match(/filename="?([^";]+)"?/i) || [])[1] || fileId;
+  let name = (disp.match(/filename\*=UTF-8\x27\x27([^;]+)/i) || [])[1] || (disp.match(/filename=\x22?([^\x22;]+)\x22?/i) || [])[1] || fileId;
   try { name = decodeURIComponent(name); } catch (e) { /* giữ nguyên */ }
   const isVideo = type.startsWith('video/') || /\.(mp4|mov|m4v|avi|mkv|webm)$/i.test(name);
   const isImage = type.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp)$/i.test(name);
