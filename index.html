@@ -4639,7 +4639,8 @@ function renderSettings() {
     <div class="card"><b>🔑 Meta Access Token</b>
       <div class="hint">${tok ? 'Đã lưu token trên máy này: <span class="num">' + esc(tok.slice(0, 8)) + '…' + esc(tok.slice(-6)) + '</span>' : 'Chưa có token.'} Token chỉ lưu trong bộ nhớ trình duyệt của thiết bị này, không gửi đi đâu ngoài Meta.</div>
       <textarea id="tokIn" class="field" rows="3" placeholder="Dán token mới vào đây (EAA…)" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:12px"></textarea>
-      <div class="acts"><button class="btn p" data-act="saveToken">Lưu & tải dữ liệu</button>${tok ? '<button class="btn" data-act="delToken">Xoá token</button>' : ''}<button class="btn ghost" data-act="startDemo">Dữ liệu mẫu</button></div>
+      <div class="acts"><button class="btn p" data-act="saveToken">Lưu & tải dữ liệu</button>${tok ? '<button class="btn" data-act="delToken">Xoá token</button>' : ''}<button class="btn ghost" data-act="startDemo">Dữ liệu mẫu</button><button class="btn ghost" data-act="checkTok">Token thuộc app nào?</button></div>
+      <div id="tokApp" class="hint"></div>
       <div class="hint">Nên dùng <b>System User token</b> (Business Settings → System users) với quyền ads_read + ads_management để token không hết hạn sau 60 ngày.</div></div>
 
     ${navSettingsHtml()}
@@ -5094,6 +5095,21 @@ document.addEventListener('click', ev => {
     case 'saveToken': { const v = ($('tokIn').value || '').trim(); if (v.length < 30) { toast('Token không hợp lệ', 'err'); return; } LS.setRaw('meta_access_token', v); demoMode = false; D = null; clearCache(); toast('✓ Đã lưu token, đang tải…', 'ok'); switchTab('todo'); fetchAll(); break; }
     case 'exportCSV': exportCSV(); break;
     case 'toggleAutoRefresh': toggleAutoRefresh(); break;
+    case 'checkTok': {
+      const out = $('tokApp'); out.textContent = 'Đang kiểm tra…';
+      const saved = LS.raw('meta_access_token');
+      Promise.all([
+        fetch(GRAPH + 'app?fields=id,name&access_token=' + encodeURIComponent(getToken())).then(r => r.json()),
+        fetch(GRAPH + 'me?fields=id,name&access_token=' + encodeURIComponent(getToken())).then(r => r.json())
+      ]).then(([a, me]) => {
+        if (a.error) { out.innerHTML = '<span class="bad">' + esc(a.error.message) + '</span>'; return; }
+        out.innerHTML = 'Token đang dùng: ' + (saved && saved.trim().length > 20 ? 'token đã lưu trên máy này' : '<b>token mặc định gắn sẵn trong app</b>') +
+          '<br>Thuộc Meta App: <b>' + esc(a.name || '?') + '</b> (App ID <span class="num">' + esc(a.id || '?') + '</span>)' +
+          (me && me.name ? '<br>Đăng nhập bằng: ' + esc(me.name) : '') +
+          '<br><span class="muted">Lên ads cần app này ở chế độ <b>Đã đăng (Live)</b> trên developers.facebook.com/apps.</span>';
+      }).catch(e => { out.innerHTML = '<span class="bad">Không kiểm tra được: ' + esc(e.message) + '</span>'; });
+      break;
+    }
     case 'delToken': LS.del('meta_access_token'); clearCache(); D = null; renderSettings(); renderAll(); break;
     case 'startDemo': demoMode = true; D = null; lastError = ''; switchTab('todo'); fetchAll(); break;
     case 'exitDemo': demoMode = false; D = null; doneMap = {}; renderAll(); bootFromCache().then(() => { if (getToken()) fetchAll(); }); break;
@@ -5964,6 +5980,7 @@ if (document.readyState === 'loading') {
   function metaMsg(e) {
     const m = e.error_user_msg || e.message || 'Meta báo lỗi';
     if (e.code === 17 || e.code === 4 || e.code === 80004 || e.code === 613) return 'Meta đang giới hạn tần suất gọi API, thử lại sau 15–60 phút';
+    if (/chế độ phát triển|development mode/i.test(m)) return m + ' → Meta App cấp token đang ở chế độ phát triển. Vào Cài đặt › "Token thuộc app nào?" để xem app, rồi chuyển app đó sang "Đã đăng" (Live) hoặc dùng token của app đã Live';
     if (e.code === 190) return 'Token Meta hết hạn hoặc sai — nhập lại token trong Cài đặt';
     if (/page/i.test(m) && (e.code === 200 || e.code === 10 || /permission|quyền/i.test(m))) return 'Không có quyền chạy quảng cáo cho Page này từ tài khoản quảng cáo — gán Page cho tài khoản trong Business Manager (' + m + ')';
     return m;
