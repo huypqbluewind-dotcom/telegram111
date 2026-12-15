@@ -3988,7 +3988,10 @@ function mergePending(ent, rows) {
   const now = Date.now();
   PENDING_HIST = PENDING_HIST.filter(p => now - p.ts < 15 * 60e3);
   const mine = PENDING_HIST.filter(p => p.object_id === String(ent.id) || (ent.lvl === 'campaign' && p.campaignId === String(ent.id)));
-  const fresh = mine.filter(p => !rows.some(r => String(r.object_id) === p.object_id && r.event_type === p.event_type && Math.abs(Date.parse(r.event_time) - p.ts) < 10 * 60e3));
+  const same = (r, p) => (String(r.object_id || '') === p.object_id || (!r.object_id && r.object_name === p.object_name)) &&
+    (r.event_type === p.event_type || (BUDGET_EV.has(r.event_type) && BUDGET_EV.has(p.event_type))) && Math.abs(Date.parse(r.event_time) - p.ts) < 20 * 60e3;
+  const fresh = mine.filter(p => !rows.some(r => same(r, p)));
+  if (fresh.length < mine.length) PENDING_HIST = PENDING_HIST.filter(p => fresh.includes(p) || !mine.includes(p));
   return fresh.length ? fresh.concat(rows).sort((a, b) => Date.parse(b.event_time) - Date.parse(a.event_time)) : rows;
 }
 // Sau khi app sửa NS/bật-tắt: xoá cache, vẽ lại Lịch sử đang mở, và hỏi lại Meta sau vài giây để thay bản "đang chờ" bằng bản thật
@@ -4195,6 +4198,18 @@ function snapHtml(m) {
   return `<span class="muted">📸 Lúc đổi (0h→${m.hh}h hôm đó):</span> chi <b>${k(m.s)}</b> · <b>${m.r}</b> KQ · CPR <b>${cpr == null ? '—' : k(cpr)}</b>${m.rv ? ' · ROAS <b>' + (m.rv / Math.max(1, m.s)).toFixed(2).replace('.', ',') + 'x</b>' : ''}`;
 }
 function sumHours(H, from, to) { const m = emptyM(); Object.keys(H).forEach(t => { t = +t; if (t >= from && t < to) addInto(m, H[t]); }); return fin(m); }
+// Lần đổi đã hiện trong khung "Lần đổi gần nhất" thì không lặp lại ở danh sách bên dưới
+function hideTopRow(box, ts) {
+  const r = [...box.querySelectorAll('tr[data-bts]')].find(x => +x.dataset.bts === ts);
+  if (!r) return;
+  const tb = r.parentElement; r.remove();
+  const rows = [...tb.querySelectorAll('tr')].filter(x => !x.querySelector('th'));
+  rows.forEach((x, i) => { const more = i >= HIST_SHOW; x.classList.toggle('hmore', more); x.style.display = more && !HIST_EXP ? 'none' : ''; });
+  const tbl = tb.closest('table'), btn = tbl && tbl.nextElementSibling && tbl.nextElementSibling.matches('[data-histmore]') ? tbl.nextElementSibling : null;
+  const nMore = rows.length - HIST_SHOW;
+  if (btn) { if (nMore <= 0) btn.remove(); else if (!HIST_EXP) btn.textContent = 'Xem thêm ' + nMore + ' thay đổi ▼'; }
+  if (!rows.length && tbl) tbl.outerHTML = '<div class="xs faint">Không có thay đổi nào khác trong khoảng này.</div>';
+}
 async function mountBudgetImpact(box, ent, list) {
   const mine = r => BUDGET_EV.has(r.event_type) && (ent.lvl === 'campaign' || !r.object_id || String(r.object_id) === String(ent.id));
   let evs = (list || []).filter(mine);
@@ -4221,6 +4236,7 @@ async function mountBudgetImpact(box, ent, list) {
     const H = await loadHourlyEnt(ent, dayOf(oldest), vnDay(0));
     if (!host.isConnected) return;
     box.querySelectorAll('[data-bts]').forEach(r => { const sl = r.querySelector('.bsnap'); if (sl) sl.innerHTML = snapHtml(snapAt(H, +r.dataset.bts)); });
+    hideTopRow(box, ts);
     const snapLine = `<div class="xs" style="margin-top:6px">${snapHtml(snapAt(H, ts))}</div>`;
     const A = sumHours(H, h0, now + HOUR), B = hBefore > 0 ? sumHours(H, bFrom, h0) : null;
     const cpr = m => m && m.r ? m.s / m.r : null;
