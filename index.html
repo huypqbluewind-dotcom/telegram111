@@ -4541,7 +4541,7 @@ function openEntity(lvl, id) {
       const v = parseInt(String($('bInput').value).replace(/\D/g, ''));
       if (!v || v < 30000) { toast('Ngân sách tối thiểu 30.000đ/ngày', 'err'); return; }
       closeSheet();
-      confirmActions([{ action: { kind: 'budget', id: e.bt.id, type: e.bt.type, name: e.name, from: e.bt.cur, to: v }, reason: 'Thao tác thủ công', acc: e.accName, reopen: [lvl, id] }]);
+      confirmActions([{ action: { kind: 'budget', id: e.bt.id, type: e.bt.type, name: e.name, from: e.bt.cur, to: v }, reason: 'Thao tác thủ công', acc: e.accName }]);
     };
   }
 }
