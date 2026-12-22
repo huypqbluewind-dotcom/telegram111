@@ -436,7 +436,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
       </div>
     </div>
     <div id="projSeg" class="seg proj" style="margin-top:10px">
-      <button data-proj="GD" class="on">GD</button><button data-proj="AI">AI</button><button data-proj="TT">TT</button><button data-proj="SL">SL</button><button data-proj="TIK">TikTok</button><button data-proj="ALL">Tất cả</button>
+      <button data-proj="GD" class="on">GD</button><button data-proj="AI">AI</button><button data-proj="TT">TT</button><button data-proj="SL">SL</button><button data-proj="GM">Gomie</button><button data-proj="TIK">TikTok</button><button data-proj="ALL">Tất cả</button>
     </div>
     <div id="accSeg" class="accseg hidden"></div>
   </div>
@@ -483,7 +483,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
       <div id="perfKpi" style="margin-top:10px"></div>
       <div class="row between" style="margin-top:12px"><b class="sm">Chi tiêu 8 ngày</b><span class="xs muted">Chạm cột để xem chi tiết</span></div>
       <div id="chartSpend" class="chart" style="margin-top:8px"></div>
-      <div class="row between" style="margin-top:14px"><b class="sm">CPR theo ngày</b><span class="xs muted">Nét đứt = CPR mục tiêu</span></div>
+      <div class="row between" style="margin-top:14px"><b class="sm" id="cprChartT">CPR theo ngày</b><span class="xs muted">Nét đứt = mục tiêu</span></div>
       <div id="chartCpr" class="chart" style="margin-top:8px"></div>
     </details>
 
@@ -807,9 +807,9 @@ const LS = {
 
 // ---------- cài đặt ----------
 const DEFAULT_SETTINGS = {
-  targets: { GD: 130000, AI: 0, TT: 0, SL: 0 },
+  targets: { GD: 130000, AI: 0, TT: 0, SL: 0, GM: 0 },
   roasTarget: { SL: 0 },   // ROAS mục tiêu (hoà vốn) cho dự án bán hàng, 0 = chưa đặt       // CPR mục tiêu (GD = 130k), 0 = tự động theo TB 7 ngày
-  events: { GD: 'complete_registration', AI: 'complete_registration', TT: 'complete_registration', SL: 'purchase' },
+  events: { GD: 'complete_registration', AI: 'complete_registration', TT: 'complete_registration', SL: 'purchase', GM: 'messages' },
   attribution: 'default',                      // default = giống Ads Manager | 1d_click | 7d_click
   killX: 2,        // tắt khi tiêu >= killX × CPR mục tiêu mà 0 kết quả
   cutX: 1.3,       // giảm khi CPR > cutX × mục tiêu
@@ -827,7 +827,7 @@ function loadSettings() {
     targets: Object.assign({}, DEFAULT_SETTINGS.targets, s.targets || {}),
     roasTarget: Object.assign({}, DEFAULT_SETTINGS.roasTarget, s.roasTarget || {}),
     events: Object.assign({}, DEFAULT_SETTINGS.events, s.events || {}),
-    plan: Object.assign({ GD: {}, AI: {}, TT: {}, SL: {} }, s.plan || {})
+    plan: Object.assign({ GD: {}, AI: {}, TT: {}, SL: {}, GM: {} }, s.plan || {})
   });
 }
 let S = loadSettings();
@@ -854,23 +854,33 @@ const OBJECTIVE_EVENT = {
 };
 function evForCampaign(campaignId, projEv, campStore) {
   if (projEv === 'purchase') return 'purchase';   // dự án bán hàng (SL): luôn đếm lượt mua, không đổi theo objective
+  if (projEv === 'messages') return 'messages';   // dự án chạy tin nhắn (Gomie): luôn đếm cuộc trò chuyện, kể cả khi chiến dịch tối ưu lead/tương tác
   const c = (campStore || {})[campaignId];
   if (c && c.objective) return OBJECTIVE_EVENT[c.objective] || projEv;
   return projEv;
 }
-const PROJ_NAME = { GD: 'Dự án GD', AI: 'Dự án AI', TT: 'Dự án TT', SL: 'Dự án SL', TIK: 'TikTok Ads (GMV Max)', ALL: 'Tất cả dự án' };
+const PROJ_NAME = { GD: 'Dự án GD', AI: 'Dự án AI', TT: 'Dự án TT', SL: 'Dự án SL', GM: 'Dự án Gomie', TIK: 'TikTok Ads (GMV Max)', ALL: 'Tất cả dự án' };
 
 // Label cho kết quả theo project
+function isMess(proj) { proj = proj || currentProject; return !!(S.events && S.events[proj] === 'messages'); }
 function resultLabel(proj, short) {
+  if (isMess(proj)) return short ? 'mess' : 'Tin nhắn';
   if ((proj || currentProject) === 'SL') return short ? 'Mua' : 'Lượt mua';
   return short ? 'KQ' : 'Kết quả';
 }
 function isSales(proj) { proj = proj || currentProject; return proj === 'SL' || (typeof S !== 'undefined' && S.events && S.events[proj] === 'purchase'); }
-function resultUnit(proj) { return (proj || currentProject) === 'SL' ? 'lượt mua' : 'lead'; }
+function resultUnit(proj) { return isMess(proj) ? 'tin nhắn' : (proj || currentProject) === 'SL' ? 'lượt mua' : 'lead'; }
+function costLabel(proj) { return isSales(proj) ? 'CPA' : isMess(proj) ? 'Giá/mess' : 'CPR'; }
+// Lời đề xuất viết chung cho lead → đổi sang ngôn ngữ chạy tin nhắn
+function messText(t) {
+  return String(t == null ? '' : t).replace(/landing page\/form, tốc độ tải trang/g, 'câu chào tự động và tốc độ trả lời inbox').replace(/landing page, form|landing page và form/g, 'câu chào tự động, tốc độ trả lời inbox')
+    .replace(/CPR/g, 'Giá/mess').replace(/KẾT QUẢ/g, 'MESS').replace(/kết quả/g, 'mess').replace(/\bKQ\b/g, 'mess').replace(/Mỗi lead/g, 'Mỗi mess');
+}
 
 // ---------- trạng thái ----------
 var projVis = LS.get('ao_projvis', {}) || {};               // { GD: false, ... } — false = ẩn khỏi thanh dự án
-const PROJ_ORDER = ['GD', 'AI', 'TT', 'SL', 'TIK', 'ALL'];
+const META_PROJ = ['GD', 'AI', 'TT', 'SL', 'GM'];           // các dự án chạy trên Meta
+const PROJ_ORDER = ['GD', 'AI', 'TT', 'SL', 'GM', 'TIK', 'ALL'];
 function projVisible(p) { return projVis[p] !== false; }
 var currentProject = LS.get('ao_project', 'GD');   // dùng chung với Power BI
 function applyProjVis() {
@@ -917,7 +927,7 @@ async function loadExtDaily() {
   extReset(); if (!D || EXT.dailyState) return;
   EXT.dailyState = 'loading'; const stamp = EXT.stamp;
   const [a, b] = extRange(); const tr = JSON.stringify({ since: a, until: b });
-  const out = { GD: {}, AI: {}, TT: {}, SL: {} };
+  const out = { GD: {}, AI: {}, TT: {}, SL: {}, GM: {} };
   try {
     const errs = await eachAccount(async acc => {
       const ev = S.events[acc.project] || 'complete_registration';
@@ -935,7 +945,7 @@ async function loadExtHourly() {
   EXT.hourlyState = 'loading'; const stamp = EXT.stamp;
   const t = vnDay(0); const tr = JSON.stringify({ since: addDays(t, -14), until: addDays(t, -1) });
   const mk = () => Array.from({ length: 24 }, () => emptyM());
-  const out = { GD: mk(), AI: mk(), TT: mk(), SL: mk() }; const tz = new Set();
+  const out = { GD: mk(), AI: mk(), TT: mk(), SL: mk(), GM: mk() }; const tz = new Set();
   try {
     const errs = await eachAccount(async acc => {
       if (acc.timezone_name && !GMT7.includes(acc.timezone_name)) tz.add(acc.name + ' (' + acc.timezone_name + ')');
@@ -1393,7 +1403,7 @@ function renderSummaryCard(label, tM, ydM, budget, predR, predBudget, ef, isToda
       <div class="rpt-cell"><div class="rpt-label">Chi tiêu</div><div class="rpt-val">${k(tM.s)}</div><div class="rpt-cmp ${cS.cls}">${cS.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">${resultLabel()}</div><div class="rpt-val">${tM.r}</div><div class="rpt-cmp ${cR.cls}">${cR.txt}</div></div>
       ${isSales() ? `<div class="rpt-cell"><div class="rpt-label">Doanh thu</div><div class="rpt-val">${tM.rv ? k(tM.rv) : '—'}</div><div class="rpt-cmp">${ydM.rv ? 'HQ ' + k(ydM.rv) : ''}</div></div><div class="rpt-cell"><div class="rpt-label">ROAS</div><div class="rpt-val">${tM.s && tM.rv ? tM.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</div><div class="rpt-cmp">${ydM.s && ydM.rv ? 'HQ ' + ydM.roas.toFixed(2).replace('.', ',') + 'x' : ''}</div></div><div class="rpt-cell"><div class="rpt-label">AOV</div><div class="rpt-val">${tM.r && tM.rv ? k(tM.aov) : '—'}</div><div class="rpt-cmp"></div></div>` : ''}
-      <div class="rpt-cell"><div class="rpt-label">${isSales() ? 'CPA' : 'CPR'}</div><div class="rpt-val">${tM.cpr > 0 ? k(tM.cpr) : '—'}</div><div class="rpt-cmp ${cCPR.cls}">${cCPR.txt}</div></div>
+      <div class="rpt-cell"><div class="rpt-label">${costLabel()}</div><div class="rpt-val">${tM.cpr > 0 ? k(tM.cpr) : '—'}</div><div class="rpt-cmp ${cCPR.cls}">${cCPR.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">CTR</div><div class="rpt-val">${tM.imp > 0 ? pct(tM.ctrL) : '—'}</div><div class="rpt-cmp ${cCTR.cls}">${cCTR.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">CPM</div><div class="rpt-val">${tM.cpm > 0 ? k(tM.cpm) : '—'}</div><div class="rpt-cmp ${cCPM.cls}">${cCPM.txt}</div></div>
       <div class="rpt-cell"><div class="rpt-label">CPC Link</div><div class="rpt-val">${tM.cpc > 0 ? k(tM.cpc) : '—'}</div><div class="rpt-cmp ${cCPC.cls}">${cCPC.txt}</div></div>
@@ -1402,7 +1412,7 @@ function renderSummaryCard(label, tM, ydM, budget, predR, predBudget, ef, isToda
       <span class="rpt-predict-icon">🔮</span>
       <div>
         ${predR > 0 ? `<div class="xs"><b>Dự kiến cuối ngày:</b> ~<b>${predR}</b> ${resultUnit()} (theo tốc độ hiện tại${ef < 1 ? ', đã qua ' + Math.round(ef * 100) + '% ngày' : ''})</div>` : ''}
-        ${predBudget > 0 ? `<div class="xs"><b>Tiềm năng từ NS:</b> ~<b>${predBudget}</b> ${resultUnit()} (nếu CPR giữ ${tM.cpr > 0 ? k(tM.cpr) : '—'})</div>` : ''}
+        ${predBudget > 0 ? `<div class="xs"><b>Tiềm năng từ NS:</b> ~<b>${predBudget}</b> ${resultUnit()} (nếu ${costLabel()} giữ ${tM.cpr > 0 ? k(tM.cpr) : '—'})</div>` : ''}
       </div>
     </div>` : ''}
   </div>`;
@@ -1419,7 +1429,7 @@ function renderAccSection(ac, anomalies) {
     <summary class="card row between" style="padding:10px;cursor:pointer;gap:6px">
       <div class="grow" style="min-width:0">
         <div class="sm b trunc">${esc(ac.name)}</div>
-        <div class="xs muted">${ac.adsetCount} nhóm QC · Chi: ${k(ac.tM.s)} · ${ac.tM.r} ${resultLabel(null,true)} · CPR: ${ac.tM.cpr > 0 ? k(ac.tM.cpr) : '—'} <span class="${cCPR.cls}">${cCPR.txt}</span></div>
+        <div class="xs muted">${ac.adsetCount} nhóm QC · Chi: ${k(ac.tM.s)} · ${ac.tM.r} ${resultLabel(null,true)} · ${costLabel()}: ${ac.tM.cpr > 0 ? k(ac.tM.cpr) : '—'} <span class="${cCPR.cls}">${cCPR.txt}</span></div>
       </div>
       <span class="row" style="gap:4px;flex:none">
         ${nC ? `<span class="anomaly-cnt crit" style="font-size:10px;padding:1px 5px">${nC}</span>` : ''}
@@ -1582,7 +1592,7 @@ function renderPlan() {
   const box = $('planBox'); if (!box) return;
   if (!D) { box.innerHTML = ''; return; }
   extReset();
-  const projs = currentProject === 'ALL' ? ['GD', 'AI', 'TT', 'SL'] : [currentProject];
+  const projs = currentProject === 'ALL' ? META_PROJ : [currentProject];
   const withPlan = projs.filter(p => { const P = planOf(p); return P.b || P.r; });
   if (!withPlan.length) {
     box.innerHTML = `<button class="card row" data-act="goPlan" style="width:100%;margin-top:12px;padding:10px 12px;gap:10px;text-align:left"><span style="font-size:18px">📅</span><span class="sm grow"><b>Đặt kế hoạch tháng</b><br><span class="xs muted">Nhập ngân sách & số kết quả mục tiêu tháng để app dự báo cuối tháng có đạt không</span></span><span class="muted">›</span></button>`;
@@ -1630,7 +1640,7 @@ const HW = { view: 'hour', met: 'cpr' };
 const WD_LBL = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 function openHW() { openSheet('<div class="grab"></div><div id="hwBox"></div>'); extReset(); drawHW(); loadExtHourly(); loadExtDaily(); }
 function hwSeries() {
-  const projs = currentProject === 'ALL' ? ['GD', 'AI', 'TT', 'SL'] : [currentProject];
+  const projs = currentProject === 'ALL' ? META_PROJ : [currentProject];
   if (HW.view === 'hour') {
     if (EXT.hourlyState !== 'ok') return null;
     return { rows: Array.from({ length: 24 }, (_, h) => { const m = emptyM(); projs.forEach(p => addInto(m, EXT.hourly[p][h])); return { lbl: String(h).padStart(2, '0') + 'h', m: fin(m) }; }),
@@ -1793,6 +1803,7 @@ function excludedList() { return S.excluded.split(',').map(x => x.trim()).filter
 function projectOf(name) {
   if (!name) return null;
   if (excludedList().some(ex => name.includes(ex))) return null;
+  if (/gomie/i.test(name)) return 'GM';
   if (name.includes('GD') || name.includes('Growdemy')) return 'GD';
   if (name.includes('Seleen') || name.includes('SL_')) return 'SL';
   if (name.includes('TT')) return 'TT';
@@ -1825,7 +1836,7 @@ function openAccPicker() {
   const list = D && currentProject !== 'ALL' ? D.accounts.filter(a => a.project === currentProject) : [];
   if (!list.length) {
     openSheet(`<div class="grab"></div><div class="b lg">Tài khoản hiển thị</div>
-      <p class="hint">${currentProject === 'ALL' ? 'Tab “Tất cả” luôn gồm mọi tài khoản. Chọn một dự án (GD, AI, TT, SL) để lọc theo tài khoản.' : 'Chưa có tài khoản nào được tải.'}</p>
+      <p class="hint">${currentProject === 'ALL' ? 'Tab “Tất cả” luôn gồm mọi tài khoản. Chọn một dự án (GD, AI, TT, SL, Gomie) để lọc theo tài khoản.' : 'Chưa có tài khoản nào được tải.'}</p>
       <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="closeSheet">Đóng</button></div>`);
     return;
   }
@@ -1900,6 +1911,10 @@ function pickResult(actions, evKey, row) {
   }
   return 0;
 }
+function pickAct(actions, type) {
+  const a = (actions || []).find(x => x.action_type === type); if (!a) return 0;
+  return parseFloat(S.attribution !== 'default' && a[S.attribution] != null ? a[S.attribution] : a.value) || 0;
+}
 function pickValue(av) {
   if (!av) return 0;
   for (const t of EVENTS.purchase.types) {
@@ -1914,6 +1929,13 @@ function parseRow(it, evKey) {
     outbound_clicks: it.outbound_clicks, video_thruplay_watched_actions: it.video_thruplay_watched_actions };
   row.r = pickResult(it.actions, evKey, row);
   row.rv = pickValue(it.action_values);
+  if (evKey === 'messages') {
+    row.nw = pickAct(it.actions, 'onsite_conversion.messaging_first_reply');                 // khách nhắn lần đầu
+    row.d2 = pickAct(it.actions, 'onsite_conversion.messaging_user_depth_2_message_send');   // khách gửi ≥ 2 tin
+    row.d5 = pickAct(it.actions, 'onsite_conversion.messaging_user_depth_5_message_send');   // khách gửi ≥ 5 tin
+    row.bl = pickAct(it.actions, 'onsite_conversion.messaging_block');                       // khách chặn page
+    row.ld = pickResult(it.actions, 'lead', row);                                            // lead lấy được trong Messenger
+  }
   const v3 = sumAct(it.actions, 'video_view');
   if (v3 || it.video_thruplay_watched_actions) {
     row.v3 = v3; row.tp = sumAct(it.video_thruplay_watched_actions, 'video_view');
@@ -2151,7 +2173,7 @@ async function fetchAll(auto) {
     const allP = accs.map(a => Object.assign({}, a, { project: projectOf(a.name) })).filter(a => a.project);
     if (!demoMode) updateAccInfo(allP);
     const allT = allP.filter(a => a.account_status == null || a.account_status === 1 || a.account_status === 3 || a.account_status === 9);
-    if (!allT.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT / Seleen.');
+    if (!allT.length) throw new Error('Token không thấy tài khoản quảng cáo nào có tên chứa GD / AI / TT / Seleen / Gomie.');
     // chỉ gọi các tài khoản của dự án đang xem (Tất cả dự án = gọi hết); dự án khác giữ dữ liệu đã có
     const target = demoMode || currentProject === 'ALL' ? allT : allT.filter(a => a.project === currentProject);
     if (!target.length) { setStatus(demoMode ? 'demo' : 'live'); return; }
@@ -2199,14 +2221,16 @@ async function fetchAll(auto) {
 // =====================================================================
 //  TÍNH TOÁN CHỈ SỐ
 // =====================================================================
-const MKEYS = ['s', 'r', 'rv', 'lc', 'imp', 'clk', 'v3', 'tp', 'p25', 'p50', 'p75', 'p100'];
-function emptyM() { return { s: 0, r: 0, rv: 0, lc: 0, imp: 0, clk: 0, v3: 0, tp: 0, p25: 0, p50: 0, p75: 0, p100: 0 }; }
+const MKEYS = ['s', 'r', 'rv', 'lc', 'imp', 'clk', 'v3', 'tp', 'p25', 'p50', 'p75', 'p100', 'nw', 'd2', 'd5', 'bl', 'ld'];
+function emptyM() { return { s: 0, r: 0, rv: 0, lc: 0, imp: 0, clk: 0, v3: 0, tp: 0, p25: 0, p50: 0, p75: 0, p100: 0, nw: 0, d2: 0, d5: 0, bl: 0, ld: 0 }; }
 function addInto(m, x) { if (x) MKEYS.forEach(key => { m[key] = (m[key] || 0) + (x[key] || 0); }); return m; }
 function scaleM(m, f) { MKEYS.forEach(key => { m[key] = (m[key] || 0) * f; }); return m; }
 function fin(m) {
   m.roas = m.s > 0 ? (m.rv || 0) / m.s : 0; m.aov = m.r > 0 ? (m.rv || 0) / m.r : 0;
   m.cpr = m.r > 0 ? m.s / m.r : 0; m.ctrL = m.imp > 0 ? m.lc / m.imp * 100 : 0;
   m.cpm = m.imp > 0 ? m.s / m.imp * 1000 : 0; m.cr = m.lc > 0 ? m.r / m.lc * 100 : 0; m.cpc = m.lc > 0 ? m.s / m.lc : 0;
+  m.d2p = m.r > 0 ? m.d2 / m.r * 100 : 0; m.d5p = m.r > 0 ? m.d5 / m.r * 100 : 0; m.nwp = m.r > 0 ? m.nw / m.r * 100 : 0;
+  m.cpl = m.ld > 0 ? m.s / m.ld : 0; m.ldp = m.r > 0 ? m.ld / m.r * 100 : 0;
   m.hook = m.imp > 0 && m.v3 ? m.v3 / m.imp * 100 : 0; m.hold = m.v3 > 0 ? m.tp / m.v3 * 100 : 0; m.comp = m.v3 > 0 ? m.p100 / m.v3 * 100 : 0;
   return m;
 }
@@ -2255,7 +2279,7 @@ function scopeTarget() {
   if (currentProject !== 'ALL') return targetFor(currentProject);
   // TB có trọng số theo chi tiêu 7 ngày
   let s = 0, w = 0;
-  ['GD', 'AI', 'TT', 'SL'].forEach(p => { const m = projAgg(p, D.days.slice(1, 8)); const t = targetFor(p).v; if (t > 0 && m.s > 0) { s += t * m.s; w += m.s; } });
+  META_PROJ.forEach(p => { const m = projAgg(p, D.days.slice(1, 8)); const t = targetFor(p).v; if (t > 0 && m.s > 0) { s += t * m.s; w += m.s; } });
   return { v: w > 0 ? s / w : 0, auto: true };
 }
 function scopeBudget() {
@@ -2307,7 +2331,7 @@ function runEngine() {
 
   // mốc so sánh theo dự án
   const base = {};
-  ['GD', 'AI', 'TT', 'SL'].forEach(p => {
+  META_PROJ.forEach(p => {
     const cpms = [], ctrs = []; let r = 0, lc = 0;
     Object.values(D.adsets).forEach(a => {
       if (a.project !== p) return;
@@ -2365,6 +2389,8 @@ function runEngine() {
   Object.values(D.adsets).forEach(as => {
     if (!as.active || !inScope(as.project, as.accId)) return;
     const K = targetFor(as.project).v;
+    // Ngưỡng tiền viết theo giá lead (mục tiêu 130k). Dự án tin nhắn rẻ hơn nhiều nên quy đổi theo mục tiêu của chính dự án đó.
+    const MS = isMess(as.project), X = v => MS && K > 0 ? Math.round(v * K / 130000) : v;
     const e = D.ins.adset[as.id];
     const t = agg(e, T), r = agg(e, R), l = agg(e, L);
     const f7 = D.f7.adset[as.id] || { freq: 0 };
@@ -2407,7 +2433,7 @@ function runEngine() {
       // - 2 ngày liên tiếp chi > 200k mà 0 KQ (crit)
       if (inCooldown) {
         const isCritical = (today && hourVN >= 12 && t.imp === 0 && t.s === 0) ||
-          (t.s > 200000 && t.r === 0);
+          (t.s > X(200000) && t.r === 0);
         if (!isCritical) {
           OKS.push({ ent, t, r, K, note: `Vừa điều chỉnh NS — đang học lại (còn ${cdHoursLeft}h)`, dot: '🔵' });
           return;
@@ -2421,7 +2447,7 @@ function runEngine() {
 
       if (isNewGroup) {
         // RULE 1: Nhóm mới tiêu ≥150k, 0 KQ, chỉ số xấu hơn mặt bằng tài khoản 3 ngày → Tắt
-        if (!rec && t.s >= 150000 && t.r === 0) {
+        if (!rec && t.s >= X(150000) && t.r === 0) {
           const ctrBad = ab.ctrMed > 0 && t.imp >= 500 && t.ctrL < ab.ctrMed * 0.65;
           const cpmBad = ab.cpmMed > 0 && t.imp >= 500 && t.cpm  > ab.cpmMed * 1.7;
           const cpcBad = ab.cpcMed > 0 && t.lc  >= 10  && t.cpc  > ab.cpcMed * 1.7;
@@ -2453,7 +2479,7 @@ function runEngine() {
         if (!rec) {
           const ydIdx = today ? 1 : 2;
           const yd2 = D.days[ydIdx] ? agg(D.ins.adset[as.id], [D.days[ydIdx]]) : null;
-          if (yd2 && yd2.s > 0 && t.r === 0 && yd2.r === 0) {
+          if (yd2 && yd2.s > 0 && t.r === 0 && yd2.r === 0 && (!MS || t.s + yd2.s >= K * 1.5)) {
             const total2s = (t.s || 0) + (yd2.s || 0);
             rec = { type: 'kill', title: 'TẮT – NHÓM MỚI HẾT NGÀY 2', badge: `${k(total2s)} · 0 KQ`,
               impact: total2s,
@@ -2465,21 +2491,21 @@ function runEngine() {
           }
         }
         // RULE 7 (nhóm mới): Kết quả trong ngày đắt — ABO
-        if (!rec && bt && !isCBO && t.r > 1 && t.cpr > 190000) {
+        if (!rec && bt && !isCBO && t.r > 1 && t.cpr > X(190000)) {
           rec = { type: 'cut', title: 'GIẢM 50% NS – KẾT QUẢ ĐẮT', badge: `CPR ${k(t.cpr)} · ${t.r} KQ`,
             impact: t.s - t.r * K,
             reasons: [
-              `${t.r} kết quả trong ngày với CPR ${vnd(t.cpr)} — cao hơn ngưỡng 190k (đã tiêu ${k(t.s)}).`,
+              `${t.r} kết quả trong ngày với CPR ${vnd(t.cpr)} — cao hơn ngưỡng ${k(X(190000))} (đã tiêu ${k(t.s)}).`,
               `Nhóm đang ra số nhưng giá quá đắt. Giảm 50% ngân sách để kiểm soát chi phí, nếu không cải thiện hãy tắt.`
             ],
             action: budgetAction(bt, -50, as.name),
             alts: [killPauseAct] };
         }
-        if (!rec && bt && !isCBO && t.r === 0 && t.s > 170000) {
+        if (!rec && bt && !isCBO && t.r === 0 && t.s > X(170000)) {
           rec = { type: 'cut', title: 'GIẢM 50% NS – TIÊU NHIỀU 0 KQ', badge: `${k(t.s)} · 0 KQ`,
             impact: t.s,
             reasons: [
-              `Đã tiêu ${vnd(t.s)} trong ngày mà chưa có kết quả nào — vượt ngưỡng 170k.`,
+              `Đã tiêu ${vnd(t.s)} trong ngày mà chưa có kết quả nào — vượt ngưỡng ${k(X(170000))}.`,
               `Giảm 50% ngân sách để hạn chế lãng phí. Theo dõi thêm — nếu vẫn không ra kết quả nên cân nhắc tắt nhóm.`
             ],
             action: budgetAction(bt, -50, as.name),
@@ -2489,7 +2515,7 @@ function runEngine() {
         // RULE 3: Nhóm cũ, 3 ngày tổng ≥400k, 0 KQ → Tắt
         const total3s = (t.s || 0) + (r.s || 0);
         const total3r = (t.r || 0) + (r.r || 0);
-        if (!rec && total3s >= 400000 && total3r === 0) {
+        if (!rec && total3s >= X(400000) && total3r === 0) {
           rec = { type: 'kill', title: 'TẮT – 3 NGÀY KHÔNG RA KQ', badge: `${k(total3s)} · 0 KQ`,
             impact: total3s,
             reasons: [
@@ -2499,7 +2525,7 @@ function runEngine() {
             action: killPauseAct, alts: [] };
         }
         // RULE 4: Nhóm cũ, CPR ngày > 300k và đã tiêu đủ → Tắt
-        if (!rec && t.r > 0 && t.cpr > 300000 && t.s >= K * 1.2) {
+        if (!rec && t.r > 0 && t.cpr > X(300000) && t.s >= K * 1.2) {
           rec = { type: 'kill', title: 'TẮT – CPR NGÀY QUÁ CAO', badge: `CPR ${k(t.cpr)}`,
             impact: t.s - t.r * K,
             reasons: [
@@ -2524,7 +2550,7 @@ function runEngine() {
                 `Mỗi lead đắt hơn ${xf(avgCpr3 / K)} mục tiêu — tiếp tục chạy sẽ lãng phí ngân sách. Nên tắt và chuyển sang content/tệp mới.`
               ],
               action: killPauseAct, alts: [] };
-          } else if (avgCpr3 > 200000) {
+          } else if (avgCpr3 > X(200000)) {
             // CPR TB vẫn cao nhưng chưa tới ngưỡng tắt → cảnh báo
             rec = { type: 'watch', title: '⚠️ CPR TB 3 NGÀY CAO', badge: `TB ${k(avgCpr3)} · ${total3r} KQ`,
               impact: total3s,
@@ -2537,22 +2563,22 @@ function runEngine() {
         }
         // RULE 7: Kết quả trong ngày đắt — ABO (ưu tiên hơn rule giảm NS cũ)
         // 7A: Có >1 kết quả mà CPR > 190k → Giảm 50% NS
-        if (!rec && bt && !isCBO && t.r > 1 && t.cpr > 190000) {
+        if (!rec && bt && !isCBO && t.r > 1 && t.cpr > X(190000)) {
           rec = { type: 'cut', title: 'GIẢM 50% NS – KẾT QUẢ ĐẮT', badge: `CPR ${k(t.cpr)} · ${t.r} KQ`,
             impact: t.s - t.r * K,
             reasons: [
-              `${t.r} kết quả trong ngày với CPR ${vnd(t.cpr)} — cao hơn ngưỡng 190k (đã tiêu ${k(t.s)}).`,
+              `${t.r} kết quả trong ngày với CPR ${vnd(t.cpr)} — cao hơn ngưỡng ${k(X(190000))} (đã tiêu ${k(t.s)}).`,
               `Nhóm đang ra số nhưng giá quá đắt. Giảm 50% ngân sách để kiểm soát chi phí, nếu không cải thiện hãy tắt.`
             ],
             action: budgetAction(bt, -50, as.name),
             alts: [killPauseAct] };
         }
         // 7B: 0 kết quả mà tiêu > 170k → Giảm 50% NS
-        if (!rec && bt && !isCBO && t.r === 0 && t.s > 170000) {
+        if (!rec && bt && !isCBO && t.r === 0 && t.s > X(170000)) {
           rec = { type: 'cut', title: 'GIẢM 50% NS – TIÊU NHIỀU 0 KQ', badge: `${k(t.s)} · 0 KQ`,
             impact: t.s,
             reasons: [
-              `Đã tiêu ${vnd(t.s)} trong ngày mà chưa có kết quả nào — vượt ngưỡng 170k.`,
+              `Đã tiêu ${vnd(t.s)} trong ngày mà chưa có kết quả nào — vượt ngưỡng ${k(X(170000))}.`,
               `Giảm 50% ngân sách để hạn chế lãng phí. Theo dõi thêm — nếu vẫn không ra kết quả nên cân nhắc tắt nhóm.`
             ],
             action: budgetAction(bt, -50, as.name),
@@ -2574,7 +2600,7 @@ function runEngine() {
         if (yd6 && yd6.s > 0) {
           const total2s6 = (t.s || 0) + (yd6.s || 0);
           const total2r6 = (t.r || 0) + (yd6.r || 0);
-          if (total2s6 > 200000 && total2r6 === 0) {
+          if (total2s6 > X(200000) && total2r6 === 0) {
             rec = { type: 'watch', title: '⚠️ 2 NGÀY CHƯA RA KẾT QUẢ', badge: `${k(total2s6)} · 0 KQ`,
               impact: total2s6,
               reasons: [
@@ -2587,7 +2613,7 @@ function runEngine() {
       // SCALE: cả nhóm mới & cũ, chỉ áp dụng ABO
       // Điều kiện chính: ≥2 KQ hôm nay + CPR < 100k → đủ điều kiện tăng NS
       // Hoặc CPR ≤ K (130k) nhưng cần thêm lịch sử 3 ngày ổn định
-      const scaleOk = t.r >= 2 && t.cpr < 100000;
+      const scaleOk = t.r >= 2 && t.cpr < X(100000);
       const scaleWithHistory = t.r >= 2 && t.cpr <= K && r.r >= 2 && r.cpr <= K * 1.1;
       if (!rec && bt && !isCBO && (scaleOk || scaleWithHistory)) {
         if (f7.freq >= S.freqMax) {
@@ -2792,6 +2818,7 @@ function runEngine() {
   });
   // ---- Kết thúc theo dõi content mới ----
 
+  RECS.forEach(r => { if (isMess(r.ent.project)) { r.title = messText(r.title); r.badge = messText(r.badge); r.reasons = r.reasons.map(messText); } });
   const order = { kill: 0, cut: 1, scale: 2, watch: 3 };
   RECS.sort((a, b) => order[a.type] - order[b.type] || b.impact - a.impact);
   // bỏ các mục đã "để sau" hôm nay
@@ -3097,7 +3124,7 @@ function renderBanner() {
   if (D && D.demo) h += `<div class="banner warn" style="margin-bottom:12px">⚠️ Đang xem <b>DỮ LIỆU MẪU</b> để làm quen app. Lệnh không gửi lên Meta. <button class="lnk" data-act="exitDemo" style="padding:0">Thoát chế độ thử</button></div>`;
   if (D && currentProject !== 'ALL') {
     const t = targetFor(currentProject);
-    if (!t.v) h += `<div class="banner info" style="margin-bottom:12px">Chưa có CPR mục tiêu cho ${PROJ_NAME[currentProject]} (7 ngày qua chưa đủ kết quả để tự tính). <button class="lnk" data-tab="set" style="padding:0">Đặt mục tiêu</button> để app đưa ra đề xuất.</div>`;
+    if (!t.v) h += `<div class="banner info" style="margin-bottom:12px">Chưa có ${costLabel()} mục tiêu cho ${PROJ_NAME[currentProject]} (7 ngày qua chưa đủ kết quả để tự tính). <button class="lnk" data-tab="set" style="padding:0">Đặt mục tiêu</button> để app đưa ra đề xuất.</div>`;
   }
   b.innerHTML = h;
 }
@@ -3109,6 +3136,24 @@ function renderNoToken() {
     <p class="hint" style="font-size:13px">Dán Meta Access Token (quyền <b>ads_read</b> + <b>ads_management</b>) để app đọc số liệu và thực hiện lệnh tắt/tăng/giảm.</p>
     <div class="acts" style="justify-content:center"><button class="btn p" data-tab="set">Nhập token</button><button class="btn" data-act="startDemo">Xem thử bằng dữ liệu mẫu</button></div></div>`;
   $('chipsBox').innerHTML = ''; $('recList').innerHTML = ''; $('okBox').innerHTML = '';
+}
+
+// ---------- PHỄU TIN NHẮN (dự án chạy mess) ----------
+// m = kỳ đang xem; ref = mốc so sánh (7 ngày qua) để biết khâu nào đang yếu
+function messFunnel(m, ref) {
+  if (!m.imp) return '';
+  const pc = (a, b) => b > 0 ? a / b * 100 : 0;
+  const steps = [['Hiển thị', m.imp, ''], ['Click vào quảng cáo', m.lc, m.imp ? pct(pc(m.lc, m.imp)) + ' hiển thị' : ''], ['Bắt đầu nhắn tin', m.r, m.lc ? pct(pc(m.r, m.lc), 0) + ' click' : ''],
+    ['Khách gửi ≥ 2 tin', m.d2, m.r ? pct(m.d2p, 0) + ' tin nhắn' : ''], ['Khách gửi ≥ 5 tin', m.d5, m.r ? pct(m.d5p, 0) + ' tin nhắn' : ''], ['Lead trong Messenger', m.ld, m.ld ? k(m.cpl) + '/lead' : '']];
+  const tips = [];
+  if (m.lc >= 30 && pc(m.r, m.lc) < 20) tips.push(`Chỉ ${pct(pc(m.r, m.lc), 0)} người click chịu nhắn tin. Xem lại câu chào và các câu hỏi gợi ý trong mẫu tin nhắn.`);
+  if (m.r >= 10 && m.d2 > 0 && m.d2p < 50) tips.push(`${pct(100 - m.d2p, 0)} khách chỉ gửi 1 tin rồi thôi. Kiểm tra tốc độ trả lời inbox và tin nhắn đầu tiên của page.`);
+  if (m.r >= 10 && m.bl / m.r >= 0.05) tips.push(`${m.bl} khách chặn page (${pct(m.bl / m.r * 100, 0)}). Có thể page đang nhắn lại quá dày hoặc sai tệp.`);
+  if (ref && m.r >= 5 && ref.r >= 10 && ref.d2 > 0 && m.d2p < ref.d2p * 0.7) tips.push(`Tỷ lệ khách gửi ≥ 2 tin giảm còn ${pct(m.d2p, 0)} (7 ngày qua ${pct(ref.d2p, 0)}).`);
+  return `<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px"><div class="row between"><b class="sm">💬 Chất lượng tin nhắn</b><span class="xs muted">${m.nw ? nf.format(Math.round(m.nw)) + ' khách mới' : ''}${m.bl ? (m.nw ? ' · ' : '') + Math.round(m.bl) + ' chặn page' : ''}</span></div>
+    ${steps.map(([l, v, sub], i) => `<div class="row between" style="gap:10px;padding:6px 0;${i ? 'border-top:1px solid var(--border)' : ''}"><span class="sm">${l}</span><span class="sm num"><b>${v ? nf.format(Math.round(v)) : i > 2 ? '—' : '0'}</b>${sub ? ` <span class="xs muted">· ${sub}</span>` : ''}</span></div>`).join('')}
+    ${tips.length ? `<ul class="bdtips" style="margin-top:6px">${tips.map(t => `<li class="warn">${esc(t)}</li>`).join('')}</ul>` : ''}
+    <div class="xs faint" style="margin-top:4px">Dấu — nghĩa là Meta chưa ghi nhận trong kỳ này.</div></div>`;
 }
 
 // ---------- TAB VIỆC CẦN LÀM ----------
@@ -3144,12 +3189,12 @@ function renderTodo() {
     ${budget ? `<div class="bar" style="margin:8px 0 4px"><i style="width:${Math.min(100, spPct)}%"></i>${today ? `<u style="left:${Math.min(100, ef * 100)}%" title="Mức nên tiêu giờ này"></u>` : ''}</div><div class="xs muted">${paceLbl}${today ? ' · vạch trắng = mức nên tiêu giờ này' : ''}</div>` : ''}
     <div class="kgrid" style="margin-top:12px">
       <div class="kpi"><div class="l">${resultLabel()}</div><div class="v num">${nf.format(m.r)}</div><div class="s">TB/ngày 7N: ${avgR.toFixed(1).replace('.', ',')}</div></div>
-      <div class="kpi"><div class="l">CPR</div><div class="v num ${cprCls}">${cprTxt}</div><div class="s">${cprSub}</div></div>
+      <div class="kpi"><div class="l">${isMess() ? 'Chi phí / tin nhắn' : 'CPR'}</div><div class="v num ${cprCls}">${cprTxt}</div><div class="s">${cprSub}</div></div>
       <div class="kpi"><div class="l">CTR link</div><div class="v num">${pct(m.ctrL)}</div><div class="s">7N: ${pct(avg.ctrL)}</div></div>
       <div class="kpi"><div class="l">CPM</div><div class="v num">${k(m.cpm)}</div><div class="s">7N: ${k(avg.cpm)}</div></div>
       <div class="kpi"><div class="l">Click → ${resultLabel(null, true)}</div><div class="v num">${pct(m.cr)}</div><div class="s">${nf.format(m.lc)} click</div></div>
-      <div class="kpi"><div class="l">Chi TB/ngày 7N</div><div class="v num">${k(avgDay)}</div><div class="s">CPR 7N: ${avg.r ? k(avg.cpr) : '—'}</div></div>
-    </div></div>`;
+      <div class="kpi"><div class="l">Chi TB/ngày 7N</div><div class="v num">${k(avgDay)}</div><div class="s">${costLabel()} 7N: ${avg.r ? k(avg.cpr) : '—'}</div></div>
+    </div>${isMess() ? messFunnel(m, avg) : ''}</div>`;
 
   const act = RECS.filter(r => !r.snoozed);
   const cnt = t => act.filter(r => r.type === t && !doneMap[r.key]).length;
@@ -3180,7 +3225,7 @@ function renderTodo() {
         <span class="xs muted" style="margin-right:2px">Sắp xếp:</span>
         <button class="btn xs ${recSort === 'priority' ? 'p' : ''}" data-recsort="priority" style="padding:4px 8px;font-size:11px">Ưu tiên</button>
         <button class="btn xs ${recSort === 'spend' ? 'p' : ''}" data-recsort="spend" style="padding:4px 8px;font-size:11px">Chi tiêu ↓</button>
-        <button class="btn xs ${recSort === 'cpr' ? 'p' : ''}" data-recsort="cpr" style="padding:4px 8px;font-size:11px">CPR ↓</button>
+        <button class="btn xs ${recSort === 'cpr' ? 'p' : ''}" data-recsort="cpr" style="padding:4px 8px;font-size:11px">${costLabel()} ↓</button>
       </span>
       <span class="row" style="gap:6px">${act.some(r => r.action && !doneMap[r.key]) ? '<button class="btn xs" data-act="selectAll" style="padding:6px 10px">☑ Chọn tất cả đề xuất</button>' : ''}</span>
     </div>`;
@@ -3225,12 +3270,12 @@ function cmpTagInv(val, med) {
   if (Math.abs(d) < 5) return ' <span class="xs muted">≈TB</span>';
   return d > 0 ? ` <span class="xs good">↑${d}%</span>` : ` <span class="xs bad">↓${Math.abs(d)}%</span>`;
 }
-function metricBox(label, m, K, abT) {
+function metricBox(label, m, K, abT, proj) {
   const c = !K || !m.r ? '' : m.cpr <= K ? 'good' : m.cpr <= K * S.cutX ? 'warn' : 'bad';
   const cpcLine = m.lc ? `CPC ${k(m.cpc)}${abT ? cmpTag(m.cpc, abT.cpcMed) : ''}` : '';
   const crLine = m.r ? ` · CR ${pct(m.cr)}${abT ? cmpTagInv(m.cr, abT.crMed) : ''}` : '';
   const extra = cpcLine || crLine ? `<div class="xs muted">${cpcLine}${crLine}</div>` : '';
-  return `<div class="m"><div class="l">${label}</div><div class="v num">${k(m.s)} · ${m.r} KQ</div><div class="s">CPR <b class="${c}">${m.r ? k(m.cpr) : '—'}</b></div>${extra}</div>`;
+  return `<div class="m"><div class="l">${label}</div><div class="v num">${k(m.s)} · ${m.r} ${resultLabel(proj, true)}</div><div class="s">${costLabel(proj)} <b class="${c}">${m.r ? k(m.cpr) : '—'}</b></div>${extra}</div>`;
 }
 function recCard(r) {
   const done = doneMap[r.key];
@@ -3239,7 +3284,7 @@ function recCard(r) {
   const ab = r.abT || {};
   const freqTxt = r.f7 && r.f7.freq ? r.f7.freq.toFixed(1).replace('.', ',') : '—';
   const ctrBox = `<div class="m"><div class="l">CTR link · CPM</div><div class="v num">${pct(r.t.ctrL)}${cmpTagInv(r.t.ctrL, ab.ctrMed)}</div><div class="s">CPM ${k(r.t.cpm)}${cmpTag(r.t.cpm, ab.cpmMed)}</div><div class="xs muted">TS 7N: ${freqTxt}</div></div>`;
-  const budgetLine = r.budget ? `<div class="xs muted" style="margin-top:8px">Ngân sách ${r.budget.type === 'campaign' ? 'CBO' : 'ngày'}: <b style="color:var(--foreground)">${vnd(r.budget.cur)}</b> · CPR mục tiêu ${k(r.K)}</div>` : `<div class="xs muted" style="margin-top:8px">CPR mục tiêu ${k(r.K)}</div>`;
+  const budgetLine = r.budget ? `<div class="xs muted" style="margin-top:8px">Ngân sách ${r.budget.type === 'campaign' ? 'CBO' : 'ngày'}: <b style="color:var(--foreground)">${vnd(r.budget.cur)}</b> · ${costLabel(e.project)} mục tiêu ${k(r.K)}</div>` : `<div class="xs muted" style="margin-top:8px">${costLabel(e.project)} mục tiêu ${k(r.K)}</div>`;
   const acts = [];
   if (!done && r.action) acts.push(`<button class="btn ${r.type === 'watch' ? 'p' : r.type}" data-run="${esc(r.key)}" data-i="-1">${esc(actionLabel(r.action))}</button>`);
   if (!done && r.budget) {
@@ -3278,10 +3323,10 @@ function recCard(r) {
         return '<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap">' + dayData.map(x => {
           const lbl = x.d === D.days[0] ? 'Hôm nay' : ddmm(x.d);
           const cls = !r.K || !x.m.r ? 'faint' : x.m.cpr <= r.K ? 'good' : 'bad';
-          return `<div style="flex:1;min-width:60px;padding:5px 6px;background:var(--bg);border-radius:6px;text-align:center"><div class="xs muted">${lbl}</div><div class="sm num b">${x.m.r} <span class="xs">KQ</span></div><div class="xs num ${cls}">${x.m.s > 0 ? k(x.m.s) : '—'}${x.m.r ? ' · ' + k(x.m.cpr) : ''}</div></div>`;
+          return `<div style="flex:1;min-width:60px;padding:5px 6px;background:var(--bg);border-radius:6px;text-align:center"><div class="xs muted">${lbl}</div><div class="sm num b">${x.m.r} <span class="xs">${resultLabel(e.project, true)}</span></div><div class="xs num ${cls}">${x.m.s > 0 ? k(x.m.s) : '—'}${x.m.r ? ' · ' + k(x.m.cpr) : ''}</div></div>`;
         }).join('') + '</div>';
       })()}
-      <div class="mgrid">${metricBox(focusDay === 'today' ? 'Hôm nay' : 'Hôm qua', r.t, r.K, ab)}${metricBox('3 ngày trước', r.r, r.K, ab)}${ctrBox}</div>${budgetLine}
+      <div class="mgrid">${metricBox(focusDay === 'today' ? 'Hôm nay' : 'Hôm qua', r.t, r.K, ab, e.project)}${metricBox('3 ngày trước', r.r, r.K, ab, e.project)}${ctrBox}</div>${budgetLine}
       ${done ? `<div class="done">✓ ${esc(done.label)} lúc ${hhmm(done.ts)}<span class="grow"></span><button class="lnk" data-undo="${done.id}">Hoàn tác</button></div>` : ''}
       <div class="acts">${acts.join('')}</div>
     </div></div>`;
@@ -3464,19 +3509,23 @@ function renderPerf() {
   const days = rangeDays();
   const c = !K || !m.r ? '' : m.cpr <= K ? 'good' : m.cpr <= K * S.cutX ? 'warn' : 'bad';
   { const pmm = projAggKeys(currentProject, prevKeys(), prevF()); const dd = m.r && pmm.r ? dlt(m.cpr, pmm.cpr, 'down').replace('<div class="dt', '<span class="dt').replace('</div>', '</span>') : '';
-    $('ovMini').innerHTML = `${k(m.s)} · ${m.r} ${resultLabel(null, true)}${isSales() && m.rv ? ' · ' + k(m.rv) + ' · ' + m.roas.toFixed(2).replace('.', ',') + 'x' : ''} · CPR <b class="${c}">${m.r ? k(m.cpr) : '—'}</b> ${dd}`; }
+    $('ovMini').innerHTML = `${k(m.s)} · ${m.r} ${resultLabel(null, true)}${isSales() && m.rv ? ' · ' + k(m.rv) + ' · ' + m.roas.toFixed(2).replace('.', ',') + 'x' : ''} · ${costLabel()} <b class="${c}">${m.r ? k(m.cpr) : '—'}</b> ${dd}`; }
   const pm = projAggKeys(currentProject, prevKeys(), prevF());
   const kd = (cur, key, kind, ok) => ok ? dlt(cur, pm[key], kind) : '';
   $('perfKpi').innerHTML = `<div class="xs muted" style="margin-bottom:6px">So với ${esc(prevLabel())}</div><div class="kgrid">
     <div class="kpi"><div class="l">Chi tiêu</div><div class="v num">${k(m.s)}</div>${kd(m.s, 's', 'n', true)}</div>
     <div class="kpi"><div class="l">${resultLabel()}</div><div class="v num">${nf.format(m.r)}</div>${kd(m.r, 'r', 'up', true)}</div>
-    <div class="kpi"><div class="l">${isSales() ? 'CPA' : 'CPR'} · mục tiêu ${K ? k(K) : '—'}</div><div class="v num ${c}">${m.r ? k(m.cpr) : '—'}</div>${kd(m.cpr, 'cpr', 'down', m.r && pm.r)}</div>
+    <div class="kpi"><div class="l">${costLabel()} · mục tiêu ${K ? k(K) : '—'}</div><div class="v num ${c}">${m.r ? k(m.cpr) : '—'}</div>${kd(m.cpr, 'cpr', 'down', m.r && pm.r)}</div>
     ${isSales() ? `<div class="kpi"><div class="l">Doanh thu</div><div class="v num">${m.rv ? k(m.rv) : '—'}</div>${kd(m.rv, 'rv', 'up', true)}</div>
     <div class="kpi"><div class="l">ROAS${roasT(currentProject) ? ' · mục tiêu ' + roasT(currentProject) + 'x' : ''}</div><div class="v num ${!roasT(currentProject) || !m.s ? '' : m.roas >= roasT(currentProject) ? 'good' : m.roas >= roasT(currentProject) * 0.85 ? 'warn' : 'bad'}">${m.s && m.rv ? m.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</div>${kd(m.roas, 'roas', 'up', m.s && pm.s)}</div>
     <div class="kpi"><div class="l">AOV</div><div class="v num">${m.r && m.rv ? k(m.aov) : '—'}</div>${kd(m.aov, 'aov', 'up', m.r && pm.r)}</div>` : ''}
     <div class="kpi"><div class="l">CTR link</div><div class="v num">${pct(m.ctrL)}</div>${kd(m.ctrL, 'ctrL', 'up', m.imp)}</div>
     <div class="kpi"><div class="l">CPM</div><div class="v num">${k(m.cpm)}</div>${kd(m.cpm, 'cpm', 'down', m.imp)}</div>
-    <div class="kpi"><div class="l">Click → KQ</div><div class="v num">${pct(m.cr)}</div>${kd(m.cr, 'cr', 'up', m.lc && pm.lc)}</div></div>`;
+    <div class="kpi"><div class="l">Click → ${resultLabel(null, true)}</div><div class="v num">${pct(m.cr)}</div>${kd(m.cr, 'cr', 'up', m.lc && pm.lc)}</div>${isMess() ? `
+    <div class="kpi"><div class="l">Khách mới nhắn</div><div class="v num">${m.nw ? nf.format(Math.round(m.nw)) : '—'}</div>${kd(m.nw, 'nw', 'up', pm.nw)}</div>
+    <div class="kpi"><div class="l">Khách gửi ≥ 2 tin</div><div class="v num">${m.d2 ? pct(m.d2p, 0) : '—'}</div>${kd(m.d2p, 'd2p', 'up', m.d2 && pm.d2)}</div>
+    <div class="kpi"><div class="l">Lead · chi phí</div><div class="v num">${m.ld ? nf.format(Math.round(m.ld)) + ' · ' + k(m.cpl) : '—'}</div>${kd(m.ld, 'ld', 'up', pm.ld)}</div>` : ''}</div>${isMess() ? messFunnel(m, null) : ''}`;
+  if ($('cprChartT')) $('cprChartT').textContent = costLabel() + ' theo ngày';
   if ($('perfOverview').open) renderCharts(K);
   renderAmTabs();
   renderAmTable();
@@ -3518,6 +3567,11 @@ window.addEventListener('resize', () => { if (currentTab === 'perf') { if (amCar
 // Mặc định dạng bảng; nút ▦ Thẻ / ☰ Bảng để đổi
 function amColsLite() { return false; }   // luôn hiện đủ cột
 function amCardMode() { const v = LS.get('ao_amview', 'auto'); return false; /* luôn dạng bảng */ }
+// 5 ô chất lượng tin nhắn, đúng thứ tự cột: khách mới · ≥2 tin · ≥5 tin · lead · chi phí/lead
+function messCells(m, dl, prev) {
+  const c = (v, p, key) => `<td>${v ? nf.format(Math.round(v)) : '—'}${v && m.r ? `<div class="xs faint">${pct(p, 0)}</div>` : ''}${dl(v, key, 'up', prev && prev[key])}</td>`;
+  return c(m.nw, m.nwp, 'nw') + c(m.d2, m.d2p, 'd2') + c(m.d5, m.d5p, 'd5') + c(m.ld, m.ldp, 'ld') + `<td>${m.ld ? vnd(m.cpl) : '—'}${dl(m.cpl, 'cpl', 'down', m.ld && prev && prev.ld)}</td>`;
+}
 function renderAmTable() {
   if (amLvl === 'ad' || amLvl === 'creative') ensureAds(true);
   $('amTable').classList.toggle('cards', amCardMode()); window._amModeLast = amCardMode();
@@ -3532,11 +3586,11 @@ function renderAmTable() {
   const recMap = {}; RECS.forEach(r => { if (!doneMap[r.key]) recMap[r.ent.level + ':' + r.ent.id] = r; });
   const REC_LBL = { kill: 'Nên tắt', cut: 'Nên giảm', scale: 'Nên tăng', watch: 'Xem lại' };
   const evLbl = EVENTS[S.events[currentProject === 'ALL' ? 'GD' : currentProject]].label.split(' (')[0];
-  const SALES = isSales(); const RT = roasT(currentProject);
+  const SALES = isSales(), MESS = isMess(); const RT = roasT(currentProject);
   if (amCardMode()) { renderAmCards(allRows, rows, sel, recMap, REC_LBL, SALES, RT); return; }
   const cols = [
-    ['dl', 'Phân phối', 'l'], ['bud', 'Ngân sách'], ['r', resultLabel()], ...(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS']] : []), ['cpr', 'Chi phí / ' + resultLabel().toLowerCase()], ...(SALES ? [['aov', 'AOV']] : []), ['s', 'Số tiền đã chi tiêu'],
-    ['imp', 'Lượt hiển thị'], ['lc', 'Click vào liên kết'], ['ctrL', 'CTR (liên kết)'], ['cpc', 'CPC (liên kết)'], ['cpm', 'CPM'], ['cr', 'Tỷ lệ click → KQ']
+    ['dl', 'Phân phối', 'l'], ['bud', 'Ngân sách'], ['r', resultLabel()], ...(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS']] : []), ['cpr', 'Chi phí / ' + resultLabel().toLowerCase()], ...(SALES ? [['aov', 'AOV']] : []), ['s', 'Số tiền đã chi tiêu'], ...(MESS ? [['nw', 'Khách mới'], ['d2', 'Gửi ≥ 2 tin'], ['d5', 'Gửi ≥ 5 tin'], ['ld', 'Lead'], ['cpl', 'Chi phí / lead']] : []),
+    ['imp', 'Lượt hiển thị'], ['lc', 'Click vào liên kết'], ['ctrL', 'CTR (liên kết)'], ['cpc', 'CPC (liên kết)'], ['cpm', 'CPM'], ['cr', 'Tỷ lệ click → ' + resultLabel(null, true)]
   ];
   const arrow = key => amSort.k === key ? `<span class="ar">${amSort.d < 0 ? '▼' : '▲'}</span>` : '';
   const allSel = rows.length && rows.every(r => sel.has(r.id));
@@ -3563,12 +3617,12 @@ function renderAmTable() {
     if (SALES) h += `<td><b>${r.m.rv ? vnd(r.m.rv) : '—'}</b>${D_(r.m.rv, 'rv', 'up', true)}</td><td><b class="${rcls}">${r.m.s && r.m.rv ? r.m.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${D_(r.m.roas, 'roas', 'up', r.m.s && cp && cp.s)}</td>`;
     h += `<td><b class="${dcls === 'g' ? 'good' : dcls === 'a' ? 'warn' : dcls === 'r' ? 'bad' : ''}">${r.m.r ? vnd(r.m.cpr) : '—'}</b>${D_(r.m.cpr, 'cpr', 'down', r.m.r && cp && cp.r)}</td>`;
     if (SALES) h += `<td>${r.m.r && r.m.rv ? vnd(r.m.aov) : '—'}${D_(r.m.aov, 'aov', 'up', r.m.r && cp && cp.r)}</td>`;
-    h += `<td>${r.m.s ? vnd(r.m.s) : '0đ'}${D_(r.m.s, 's', 'n', true)}</td><td>${nf.format(r.m.imp)}${D_(r.m.imp, 'imp', 'n', true)}</td><td>${nf.format(r.m.lc)}${D_(r.m.lc, 'lc', 'up', true)}</td><td>${r.m.imp ? pct(r.m.ctrL) : '—'}${D_(r.m.ctrL, 'ctrL', 'up', r.m.imp)}</td><td>${r.m.lc ? vnd(r.m.cpc) : '—'}${D_(r.m.cpc, 'cpc', 'down', r.m.lc)}</td><td>${r.m.imp ? vnd(r.m.cpm) : '—'}${D_(r.m.cpm, 'cpm', 'down', r.m.imp)}</td><td>${r.m.lc ? pct(r.m.cr) : '—'}${D_(r.m.cr, 'cr', 'up', r.m.lc && cp && cp.lc)}</td></tr>`;
+    h += `<td>${r.m.s ? vnd(r.m.s) : '0đ'}${D_(r.m.s, 's', 'n', true)}</td>${MESS ? messCells(r.m, D_, cp) : ''}<td>${nf.format(r.m.imp)}${D_(r.m.imp, 'imp', 'n', true)}</td><td>${nf.format(r.m.lc)}${D_(r.m.lc, 'lc', 'up', true)}</td><td>${r.m.imp ? pct(r.m.ctrL) : '—'}${D_(r.m.ctrL, 'ctrL', 'up', r.m.imp)}</td><td>${r.m.lc ? vnd(r.m.cpc) : '—'}${D_(r.m.cpc, 'cpc', 'down', r.m.lc)}</td><td>${r.m.imp ? vnd(r.m.cpm) : '—'}${D_(r.m.cpm, 'cpm', 'down', r.m.imp)}</td><td>${r.m.lc ? pct(r.m.cr) : '—'}${D_(r.m.cr, 'cr', 'up', r.m.lc && cp && cp.lc)}</td></tr>`;
   });
   const t = emptyM(), tp = emptyM(); allRows.forEach(r => { addInto(t, r.m); if (r.pm) addInto(tp, r.pm); }); fin(t); fin(tp);
   const T_ = (cur, key, kind, ok) => amCompare && ok ? dlt(cur, tp[key], kind) : '';
   h += `</tbody><tfoot><tr><td class="nm"><div>Tổng số kết quả</div><div class="xs faint" style="font-weight:500">Đang hiển thị ${rows.length}/${totalAmRows} ${AM_LVL_NAME[amLvl]}</div></td>
-    <td></td><td></td><td>${t.r ? nf.format(t.r) : '—'}${T_(t.r, 'r', 'up', true)}</td>${SALES ? `<td>${t.rv ? vnd(t.rv) : '—'}${T_(t.rv, 'rv', 'up', true)}</td><td><b>${t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${T_(t.roas, 'roas', 'up', t.s && tp.s)}</td>` : ''}<td>${t.r ? vnd(t.cpr) : '—'}${T_(t.cpr, 'cpr', 'down', t.r && tp.r)}</td>${SALES ? `<td>${t.r && t.rv ? vnd(t.aov) : '—'}${T_(t.aov, 'aov', 'up', t.r && tp.r)}</td>` : ''}<td>${vnd(t.s)}${T_(t.s, 's', 'n', true)}</td><td>${nf.format(t.imp)}${T_(t.imp, 'imp', 'n', true)}</td><td>${nf.format(t.lc)}${T_(t.lc, 'lc', 'up', true)}</td><td>${t.imp ? pct(t.ctrL) : '—'}${T_(t.ctrL, 'ctrL', 'up', t.imp)}</td><td>${t.lc ? vnd(t.cpc) : '—'}${T_(t.cpc, 'cpc', 'down', t.lc)}</td><td>${t.imp ? vnd(t.cpm) : '—'}${T_(t.cpm, 'cpm', 'down', t.imp)}</td><td>${t.lc ? pct(t.cr) : '—'}${T_(t.cr, 'cr', 'up', t.lc && tp.lc)}</td></tr></tfoot></table>`;
+    <td></td><td></td><td>${t.r ? nf.format(t.r) : '—'}${T_(t.r, 'r', 'up', true)}</td>${SALES ? `<td>${t.rv ? vnd(t.rv) : '—'}${T_(t.rv, 'rv', 'up', true)}</td><td><b>${t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'}</b>${T_(t.roas, 'roas', 'up', t.s && tp.s)}</td>` : ''}<td>${t.r ? vnd(t.cpr) : '—'}${T_(t.cpr, 'cpr', 'down', t.r && tp.r)}</td>${SALES ? `<td>${t.r && t.rv ? vnd(t.aov) : '—'}${T_(t.aov, 'aov', 'up', t.r && tp.r)}</td>` : ''}<td>${vnd(t.s)}${T_(t.s, 's', 'n', true)}</td>${MESS ? messCells(t, T_, tp) : ''}<td>${nf.format(t.imp)}${T_(t.imp, 'imp', 'n', true)}</td><td>${nf.format(t.lc)}${T_(t.lc, 'lc', 'up', true)}</td><td>${t.imp ? pct(t.ctrL) : '—'}${T_(t.ctrL, 'ctrL', 'up', t.imp)}</td><td>${t.lc ? vnd(t.cpc) : '—'}${T_(t.cpc, 'cpc', 'down', t.lc)}</td><td>${t.imp ? vnd(t.cpm) : '—'}${T_(t.cpm, 'cpm', 'down', t.imp)}</td><td>${t.lc ? pct(t.cr) : '—'}${T_(t.cr, 'cr', 'up', t.lc && tp.lc)}</td></tr></tfoot></table>`;
   const wrap = $('amTable'); const sx = wrap.scrollLeft, sy = wrap.scrollTop;
   wrap.innerHTML = h; wrap.scrollLeft = sx; wrap.scrollTop = sy;
   { const tb = wrap.querySelector('table.am'); if (tb) { tb.classList.toggle('lite', amColsLite()); tb.querySelectorAll('tr').forEach(tr => { const cs = tr.children; if (cs.length === cols.length + 1) cols.forEach((cc, i) => cs[i + 1].setAttribute('data-c', cc[0])); }); } }
@@ -3590,7 +3644,7 @@ function renderAmCards(allRows, rows, sel, recMap, REC_LBL, SALES, RT) {
     const tiles = [
       tile('Chi tiêu', r.m.s ? k(r.m.s) : '0đ', D_(r.m.s, 's', 'n', true)),
       tile(resultLabel(), r.m.r ? nf.format(r.m.r) : '—', D_(r.m.r, 'r', 'up', true)),
-      tile(SALES ? 'CPA' : 'CPR', r.m.r ? `<span class="${cc}">${k(r.m.cpr)}</span>` : '—', D_(r.m.cpr, 'cpr', 'down', r.m.r && pmm && pmm.r))
+      tile(costLabel(), r.m.r ? `<span class="${cc}">${k(r.m.cpr)}</span>` : '—', D_(r.m.cpr, 'cpr', 'down', r.m.r && pmm && pmm.r))
     ];
     if (SALES) tiles.push(
       tile('Doanh thu', r.m.rv ? k(r.m.rv) : '—', D_(r.m.rv, 'rv', 'up', true)),
@@ -3612,12 +3666,12 @@ function renderAmCards(allRows, rows, sel, recMap, REC_LBL, SALES, RT) {
   }).join('') || `<div class="empty">Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.</div>`;
   // thẻ tổng
   const t = emptyM(); allRows.forEach(r => addInto(t, r.m)); fin(t);
-  const totTiles = [tile('Chi tiêu', k(t.s)), tile(resultLabel(), nf.format(t.r)), tile(SALES ? 'CPA' : 'CPR', t.r ? k(t.cpr) : '—')]
+  const totTiles = [tile('Chi tiêu', k(t.s)), tile(resultLabel(), nf.format(t.r)), tile(costLabel(), t.r ? k(t.cpr) : '—')]
     .concat(SALES ? [tile('Doanh thu', t.rv ? k(t.rv) : '—'), tile('ROAS', t.s && t.rv ? t.roas.toFixed(2).replace('.', ',') + 'x' : '—'), tile('AOV', t.r && t.rv ? k(t.aov) : '—')] : []);
   const totHtml = `<div class="amcard tot"><div class="b sm">Tổng ${totalAmRows} ${AM_LVL_NAME[amLvl]} <span class="xs muted" style="font-weight:500">· đang hiển thị ${Math.min(rows.length, 200)}</span></div><div class="mt">${totTiles.join('')}</div></div>`;
   // thanh sắp xếp
   const allSel = rows.length && rows.every(r => sel.has(r.id));
-  const opts = [['s', 'Chi tiêu'], ['r', resultLabel()], ['cpr', SALES ? 'CPA' : 'CPR']].concat(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS'], ['aov', 'AOV']] : [['ctrL', 'CTR'], ['cpm', 'CPM']]).concat([['name', 'Tên'], ['dl', 'Phân phối']]);
+  const opts = [['s', 'Chi tiêu'], ['r', resultLabel()], ['cpr', costLabel()]].concat(SALES ? [['rv', 'Doanh thu'], ['roas', 'ROAS'], ['aov', 'AOV']] : [['ctrL', 'CTR'], ['cpm', 'CPM']]).concat([['name', 'Tên'], ['dl', 'Phân phối']]);
   const bar = `<div class="amsortbar"><label class="row xs b" style="gap:6px;white-space:nowrap"><input type="checkbox" class="chk" data-amall ${allSel ? 'checked' : ''} style="width:17px;height:17px"> Chọn hết</label><span class="grow"></span>
     <select id="amSortSel" class="field" style="width:auto">${opts.map(([kk, l]) => `<option value="${kk}" ${amSort.k === kk ? 'selected' : ''}>Xếp theo: ${l}</option>`).join('')}</select>
     <button class="btn" data-amsort="${amSort.k}" aria-label="Đảo chiều">${amSort.d < 0 ? '▼' : '▲'}</button></div>`;
@@ -3966,7 +4020,7 @@ function renderBreakdown(box, data, dim, K) {
   }
   const maxShare = Math.max(...list.map(x => x.m.s / (tot.s || 1)));
   box.innerHTML = `<ul class="bdtips">${tips.join('')}</ul>
-    <table class="w num"><tr><th>${dim === 'age' ? 'Độ tuổi' : dim === 'gender' ? 'Giới tính' : 'Vị trí'}</th><th style="width:28%">% chi tiêu</th><th>KQ</th><th>CPR</th><th>CTR</th></tr>
+    <table class="w num"><tr><th>${dim === 'age' ? 'Độ tuổi' : dim === 'gender' ? 'Giới tính' : 'Vị trí'}</th><th style="width:28%">% chi tiêu</th><th>${resultLabel(null, true)}</th><th>${costLabel()}</th><th>CTR</th></tr>
     ${list.map(x => { const sh = tot.s ? x.m.s / tot.s * 100 : 0; const rc = !x.m.r ? (x.m.s >= (K || avg) ? 'bad' : 'faint') : (x.m.cpr <= avg * 0.85 ? 'good' : x.m.cpr >= avg * 1.3 ? 'bad' : ''); return `<tr><td>${esc(bdLabel(dim, x.kk))}</td><td><div class="row" style="gap:6px;justify-content:flex-end"><span class="xs">${pct(sh, 0)}</span><span class="bar" style="width:60px;height:6px;display:inline-block"><i style="width:${maxShare ? sh / (maxShare * 100) * 100 : 0}%"></i></span></div><div class="xs faint">${k(x.m.s)}</div></td><td>${x.m.r}</td><td class="${rc}"><b>${x.m.r ? k(x.m.cpr) : '—'}</b></td><td>${x.m.imp ? pct(x.m.ctrL, 1) : '—'}</td></tr>`; }).join('')}
     <tr><td><b>Tổng</b></td><td class="xs">${k(tot.s)}</td><td><b>${tot.r}</b></td><td><b>${tot.r ? k(tot.cpr) : '—'}</b></td><td>${pct(tot.ctrL, 1)}</td></tr></table>
     <div class="xs faint" style="margin-top:6px">CPR tô xanh khi rẻ hơn trung bình của chính mục này ≥ 15%, đỏ khi đắt hơn ≥ 30%.</div>`;
@@ -4195,7 +4249,7 @@ function snapHtml(m) {
   if (!m) return '<span class="faint">📸 Lúc đổi: chưa có số liệu theo giờ</span>';
   if (!m.hh) return '<span class="faint">📸 Lúc đổi: đổi lúc đầu ngày (0h), chưa có chi tiêu trong ngày</span>';
   const cpr = m.r ? m.s / m.r : null;
-  return `<span class="muted">📸 Lúc đổi (0h→${m.hh}h hôm đó):</span> chi <b>${k(m.s)}</b> · <b>${m.r}</b> KQ · CPR <b>${cpr == null ? '—' : k(cpr)}</b>${m.rv ? ' · ROAS <b>' + (m.rv / Math.max(1, m.s)).toFixed(2).replace('.', ',') + 'x</b>' : ''}`;
+  return `<span class="muted">📸 Lúc đổi (0h→${m.hh}h hôm đó):</span> chi <b>${k(m.s)}</b> · <b>${m.r}</b> ${resultLabel(null, true)} · ${costLabel()} <b>${cpr == null ? '—' : k(cpr)}</b>${m.rv ? ' · ROAS <b>' + (m.rv / Math.max(1, m.s)).toFixed(2).replace('.', ',') + 'x</b>' : ''}`;
 }
 function sumHours(H, from, to) { const m = emptyM(); Object.keys(H).forEach(t => { t = +t; if (t >= from && t < to) addInto(m, H[t]); }); return fin(m); }
 // Lần đổi đã hiện trong khung "Lần đổi gần nhất" thì không lặp lại ở danh sách bên dưới
@@ -4452,7 +4506,7 @@ function renderCharts(K) {
       const show = () => {
         let tip = box.querySelector('.tip'); if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; box.appendChild(tip); }
         const i = +el.dataset.tip; const x = data[i];
-        tip.innerHTML = `<b>${ddmm(x.d)}${i === data.length - 1 ? ' (hôm nay)' : ''}</b><br>Chi tiêu ${vnd(x.s)}<br>${resultLabel()} ${x.r}<br>CPR ${x.r ? vnd(x.cpr) : '—'}`;
+        tip.innerHTML = `<b>${ddmm(x.d)}${i === data.length - 1 ? ' (hôm nay)' : ''}</b><br>Chi tiêu ${vnd(x.s)}<br>${resultLabel()} ${x.r}<br>${costLabel()} ${x.r ? vnd(x.cpr) : '—'}`;
         const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
         tip.style.left = Math.min(br.width - 70, Math.max(70, er.left - br.left + er.width / 2)) + 'px'; tip.style.top = (er.top - br.top - 6) + 'px';
       };
@@ -4522,8 +4576,8 @@ function openEntity(lvl, id) {
   const post = e.story ? `<a class="btn" href="https://facebook.com/${esc(e.story)}" target="_blank" rel="noopener">Xem bài viết</a>` : e.ig ? `<a class="btn" href="${esc(e.ig)}" target="_blank" rel="noopener">Xem bài viết</a>` : '';
   openSheet(`<div class="grab"></div>
     <div class="row" style="align-items:flex-start;gap:10px">${e.thumb ? `<img class="thumb" style="width:52px;height:52px" src="${esc(e.thumb)}" alt="" onerror="this.remove()">` : ''}<div class="grow"><div class="b" style="font-size:15px;line-height:1.35">${esc(e.name)}</div><div class="xs muted" style="margin-top:3px">${esc(e.accName)}${e.sub ? ' · ' + esc(e.sub) : ''} · <span class="${e.active ? 'good' : 'faint'}">${e.active ? '● Đang chạy' : '○ Đang tắt'}</span></div></div></div>
-    <table class="w num" style="margin-top:12px"><tr><th></th><th>Chi</th><th>KQ</th><th>CPR</th><th>CTR</th><th>CPM</th></tr>${rows}</table>
-    <div class="xs muted" style="margin-top:6px">CPR mục tiêu ${K ? vnd(K) : 'chưa đặt'} · xanh ≤ mục tiêu · vàng ≤ ${xf(S.cutX)} · đỏ vượt</div>
+    <table class="w num" style="margin-top:12px"><tr><th></th><th>Chi</th><th>${resultLabel(e.project, true)}</th><th>${costLabel(e.project)}</th><th>CTR</th><th>CPM</th></tr>${rows}</table>${isMess(e.project) ? messFunnel(agg(e.entry, winDates('last7')), null).replace('Chất lượng tin nhắn', 'Chất lượng tin nhắn · 7 ngày qua') : ''}
+    <div class="xs muted" style="margin-top:6px">${costLabel(e.project)} mục tiêu ${K ? vnd(K) : 'chưa đặt'} · xanh ≤ mục tiêu · vàng ≤ ${xf(S.cutX)} · đỏ vượt</div>
     ${budgetHtml}
     <div id="bdHost" class="card" style="margin-top:12px;background:var(--card2)">
       <div class="row between wrapf" style="gap:8px"><b class="sm">🔍 Phân tích theo</b><div class="seg" style="min-width:230px"><button data-bdwin="l3" class="on">3 ngày</button><button data-bdwin="l7">7 ngày</button><button data-bdwin="l30">30 ngày</button></div></div>
@@ -4612,11 +4666,11 @@ function toggleAutoRefresh() {
 function tableMatrix() {
   const rows = window._amRows || [];
   if (!D || !rows.length) return null;
-  const head = ['Cấp', 'Tên', 'Tài khoản', 'Thuộc', 'Trạng thái', 'Ngân sách ngày', 'Tiến độ hôm nay', resultLabel(), 'CPR', 'Chi tiêu', 'Hiển thị', 'Click link', 'CTR link %', 'CPC', 'CPM', 'Click→KQ %'];
+  const head = ['Cấp', 'Tên', 'Tài khoản', 'Thuộc', 'Trạng thái', 'Ngân sách ngày', 'Tiến độ hôm nay', resultLabel(), costLabel(), 'Chi tiêu', 'Hiển thị', 'Click link', 'CTR link %', 'CPC', 'CPM', 'Click→KQ %'].concat(isMess() ? ['Khách mới', 'Gửi ≥2 tin', 'Gửi ≥5 tin', 'Lead', 'Chi phí/lead', 'Chặn page'] : []);
   const r2 = n => Math.round(n || 0), p2 = n => (n || 0).toFixed(2);
   const body = rows.map(r => [AM_LVL_NAME[r.lvl], r.name, r.acc || '', r.lvl !== 'campaign' ? (r.sub || '') : '', r.on ? 'Bật' : 'Tắt',
     r.bud.v > 0 ? r.bud.v : '', r.pace ? Math.round(r.pace.use * 100) + '% ' + r.pace.t : '',
-    r.m.r, r.m.r ? r2(r.m.cpr) : '', r2(r.m.s), r.m.imp, r.m.lc, p2(r.m.ctrL), r.m.lc ? r2(r.m.cpc) : '', r.m.imp ? r2(r.m.cpm) : '', r.m.lc ? p2(r.m.cr) : '']);
+    r.m.r, r.m.r ? r2(r.m.cpr) : '', r2(r.m.s), r.m.imp, r.m.lc, p2(r.m.ctrL), r.m.lc ? r2(r.m.cpc) : '', r.m.imp ? r2(r.m.cpm) : '', r.m.lc ? p2(r.m.cr) : ''].concat(isMess() ? [r.m.nw, r.m.d2, r.m.d5, r.m.ld, r.m.ld ? r2(r.m.cpl) : '', r.m.bl] : []));
   return [['Khoảng ngày: ' + curLabel()], head, ...body];
 }
 function exportCSV() {
@@ -4643,7 +4697,7 @@ function renderSettings() {
     const t = D ? targetFor(p) : { v: 0 };
     const auto = D ? autoTarget(p) : 0;
     return `<div class="card" style="background:var(--card2);margin-top:10px"><b>${PROJ_NAME[p]}</b>
-      <label class="fl">CPR mục tiêu (đ)</label><input class="field num money" inputmode="numeric" data-target="${p}" value="${dotFmt(S.targets[p])}" placeholder="Để trống = tự động (${auto ? k(auto) : 'chưa đủ dữ liệu'})">
+      <label class="fl">${isMess(p) ? 'Chi phí / tin nhắn mục tiêu (đ)' : 'CPR mục tiêu (đ)'}</label><input class="field num money" inputmode="numeric" data-target="${p}" value="${dotFmt(S.targets[p])}" placeholder="Để trống = tự động (${auto ? k(auto) : 'chưa đủ dữ liệu'})">
       ${isSales(p) ? `<label class="fl">ROAS mục tiêu / hoà vốn (x)</label><input class="field num" inputmode="decimal" data-roas="${p}" value="${+(S.roasTarget || {})[p] || ''}" placeholder="VD: 3 — dưới mức này là lỗ">` : ''}
       <label class="fl">${resultLabel(p)} tính là</label><select class="field" data-event="${p}">${Object.entries(EVENTS).map(([key, v]) => `<option value="${key}" ${S.events[p] === key ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <label class="fl">📅 Ngân sách tháng (đ)</label><input class="field num money" inputmode="numeric" data-planb="${p}" value="${dotFmt(planOf(p).b)}" placeholder="VD: 300.000.000 — để trống nếu chưa có">
@@ -4669,7 +4723,7 @@ function renderSettings() {
     </div>
 
     <div class="h2">🎯 Mục tiêu theo dự án</div>
-    ${['GD', 'AI', 'TT', 'SL'].map(projRow).join('')}
+    ${META_PROJ.map(projRow).join('')}
     <label class="fl">Cửa sổ ghi nhận kết quả</label>
     <select class="field" id="attrSel"><option value="default" ${S.attribution === 'default' ? 'selected' : ''}>Theo cài đặt nhóm (khớp Ads Manager)</option><option value="1d_click" ${S.attribution === '1d_click' ? 'selected' : ''}>1 ngày sau click (chặt hơn)</option><option value="7d_click" ${S.attribution === '7d_click' ? 'selected' : ''}>7 ngày sau click</option></select>
 
@@ -4714,9 +4768,10 @@ function buildReport() {
   const m = projAgg(currentProject, T); const K = scopeTarget().v;
   const act = RECS.filter(r => !r.snoozed && !doneMap[r.key]);
   const by = t => act.filter(r => r.type === t);
-  const line = r => `• ${r.ent.name} — ${k(r.t.s)}, ${r.t.r} KQ${r.t.r ? ', CPR ' + k(r.t.cpr) : ''}`;
+  const line = r => `• ${r.ent.name} — ${k(r.t.s)}, ${r.t.r} ${resultLabel(r.ent.project, true)}${r.t.r ? ', ' + costLabel(r.ent.project) + ' ' + k(r.t.cpr) : ''}`;
   let s = `📊 BÁO CÁO ADS — ${PROJ_NAME[currentProject]}\n🗓 ${today ? 'Hôm nay ' + ddmm(D.days[0]) + ' (tới ' + hhmm(Date.now()) + ')' : 'Hôm qua ' + ddmm(D.days[1])}\n\n`;
-  s += `💰 Chi tiêu: ${vnd(m.s)}\n🎯 ${resultLabel()}: ${m.r}\n${isSales() ? '💎 Doanh thu: ' + vnd(m.rv) + '\n📈 ROAS: ' + (m.s && m.rv ? m.roas.toFixed(2) + 'x' : '—') + (m.r && m.rv ? ' · AOV ' + vnd(m.aov) : '') + '\n' : ''}💵 ${isSales() ? 'CPA' : 'CPR'}: ${m.r ? vnd(m.cpr) : '—'}${K ? ' (mục tiêu ' + vnd(K) + ')' : ''}\n🔗 CTR link: ${pct(m.ctrL)} · CPM ${k(m.cpm)} · Click→KQ ${pct(m.cr)}\n`;
+  s += `💰 Chi tiêu: ${vnd(m.s)}\n🎯 ${resultLabel()}: ${m.r}\n${isSales() ? '💎 Doanh thu: ' + vnd(m.rv) + '\n📈 ROAS: ' + (m.s && m.rv ? m.roas.toFixed(2) + 'x' : '—') + (m.r && m.rv ? ' · AOV ' + vnd(m.aov) : '') + '\n' : ''}💵 ${costLabel()}: ${m.r ? vnd(m.cpr) : '—'}${K ? ' (mục tiêu ' + vnd(K) + ')' : ''}\n🔗 CTR link: ${pct(m.ctrL)} · CPM ${k(m.cpm)} · Click→${resultLabel(null, true)} ${pct(m.cr)}\n`;
+  if (isMess()) s += `💬 Khách mới: ${m.nw || '—'} · Gửi ≥2 tin: ${m.d2 ? m.d2 + ' (' + pct(m.d2p, 0) + ')' : '—'} · Gửi ≥5 tin: ${m.d5 || '—'}\n📇 Lead: ${m.ld ? m.ld + ' · ' + vnd(m.cpl) + '/lead' : '—'}${m.bl ? ' · Chặn page: ' + m.bl : ''}\n`;
   const pc = currentProject !== 'ALL' ? planCalc(currentProject) : null;
   if (pc && !pc.loading && !pc.err) s += `\n📅 Tháng ${pc.M.mo} (ngày ${pc.M.dom}/${pc.M.dim}): tiêu ${k(pc.mtd.s)}${pc.P.b ? '/' + k(pc.P.b) : ''} · ${nf.format(Math.round(pc.mtd.r))}${pc.P.r ? '/' + nf.format(pc.P.r) : ''} KQ\n📈 Dự báo cuối tháng: ${k(pc.fS)} · ${nf.format(Math.round(pc.fR))} KQ${pc.allowCpr ? ' · CPR tối đa còn lại ' + k(pc.allowCpr) : ''}\n`;
   const done = LS.get('ao_log', []).filter(x => !x.undone && x.ts > Date.now() - 24 * 3600e3 && !x.demo === !demoMode);
@@ -5220,13 +5275,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet()
 const DEMO = (() => {
   function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   function rnd(seed) { let x = hash(seed) || 1; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return ((x >>> 0) % 10000) / 10000; }
-  const KP = { GD: 190000, AI: 350000, TT: 250000, SL: 200000 };
+  const KP = { GD: 190000, AI: 350000, TT: 250000, SL: 200000, GM: 27000 };
   const ACCS = [
     { id: 'act_1247029833875696', name: 'GD_New_TKQC_02', p: 'GD' },
     { id: 'act_1198535685493604', name: 'GD_New_TKQC_04', p: 'GD' },
     { id: 'act_900001', name: 'AI_TKQC_01', p: 'AI' },
     { id: 'act_900002', name: 'TT_TKQC_01', p: 'TT' },
-    { id: 'act_900003', name: 'Test AI 01', p: 'AI' }
+    { id: 'act_900003', name: 'Test AI 01', p: 'AI' },
+    { id: 'act_900004', name: 'Gomie 1', p: 'GM' }
   ];
   // prof: mult = CPR thật / mục tiêu; kiểu đặc biệt
   const CAMPS = [
@@ -5256,7 +5312,10 @@ const DEMO = (() => {
     { acc: 0, id: 'c11', name: '15/09 - KOL Cô Mai (đã tắt)', paused: true, sets: [
       { id: 's16', name: 'KOL - Tệp fan Cô Mai', b: 400000, mult: 1.2, off: true }] },
     { acc: 3, id: 'c10', name: 'Tutor 1-4 - Lead form', sets: [
-      { id: 's15', name: 'Tutor - Phụ huynh lớp 1-4', b: 1000000, mult: 0.55, hot: true }] }
+      { id: 's15', name: 'Tutor - Phụ huynh lớp 1-4', b: 1000000, mult: 0.55, hot: true }] },
+    { acc: 5, id: 'c12', name: 'Mess - Bát đĩa Bát Tràng', sets: [
+      { id: 's17', name: 'Mess - Nữ 28-50 Hà Nội', b: 300000, mult: 0.7 },
+      { id: 's18', name: 'Mess - Quà tặng doanh nghiệp', b: 200000, mult: 2.6, histMult: 2.2 }] }
   ];
   function expFrac() { return typeof expectedFrac === 'function' ? Math.max(0.2, expectedFrac()) : 0.6; }
   function daysFromRange(tr) { const r = JSON.parse(tr); const out = []; const d = new Date(r.until + 'T00:00:00Z'); const s = new Date(r.since + 'T00:00:00Z'); while (d >= s) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() - 1); } return out; }
@@ -5290,7 +5349,13 @@ const DEMO = (() => {
     const w = f => [{ action_type: 'video_view', value: String(Math.round(v3 * f)) }];
     return { actions: [{ action_type: 'video_view', value: String(v3) }], video_thruplay_watched_actions: w(0.32 * k2), video_p25_watched_actions: w(0.58 * k2), video_p50_watched_actions: w(0.38 * k2), video_p75_watched_actions: w(0.25 * k2), video_p100_watched_actions: w(0.16 * k2) };
   }
+  function messActs(r) {
+    const a = (t, f) => ({ action_type: 'onsite_conversion.' + t, value: String(Math.round(r * f)) });
+    return r ? [a('messaging_conversation_started_7d', 1), a('messaging_first_reply', .8), a('messaging_user_depth_2_message_send', .6), a('messaging_user_depth_5_message_send', .25), a('messaging_block', .03), a('lead_grouped', .2)] : [];
+  }
+  const isGM = id => ['c12', 's17', 's18'].some(x => String(id || '').indexOf(x) === 0);
   function row(m, extra, day) {
+    if (isGM(extra.campaign_id)) return Object.assign({ date_start: day, date_stop: day, spend: String(m.s), impressions: String(m.imp), clicks: String(m.clk), inline_link_clicks: String(m.lc), actions: messActs(m.r) }, extra);
     const actions = m.r ? [{ action_type: 'offsite_conversion.fb_pixel_complete_registration', value: String(m.r) }, { action_type: 'complete_registration', value: String(m.r) }, { action_type: 'lead', value: String(m.r) }] : [];
     return Object.assign({ date_start: day, date_stop: day, spend: String(m.s), impressions: String(m.imp), clicks: String(m.clk), inline_link_clicks: String(m.lc), actions }, extra);
   }
@@ -5312,13 +5377,13 @@ const DEMO = (() => {
     const out = [];
     const make = (segs, set) => segs.forEach(([key, sh, mult]) => {
       const s = tot.s * sh; const r = Math.max(0, Math.round(s / (K * mult)));
-      const o = { spend: String(Math.round(s)), impressions: String(Math.round(tot.imp * sh)), clicks: String(Math.round(tot.clk * sh)), inline_link_clicks: String(Math.round(tot.lc * sh / Math.sqrt(mult))), actions: r ? [{ action_type: 'offsite_conversion.fb_pixel_complete_registration', value: String(r) }, { action_type: 'lead', value: String(r) }] : [] };
+      const o = { spend: String(Math.round(s)), impressions: String(Math.round(tot.imp * sh)), clicks: String(Math.round(tot.clk * sh)), inline_link_clicks: String(Math.round(tot.lc * sh / Math.sqrt(mult))), actions: isGM(id) ? messActs(r) : r ? [{ action_type: 'offsite_conversion.fb_pixel_complete_registration', value: String(r) }, { action_type: 'lead', value: String(r) }] : [] };
       out.push(Object.assign(o, set(key)));
     });
     if (params.breakdowns.indexOf('publisher_platform') >= 0) make(SEG.place, key => ({ publisher_platform: key.split('|')[0], platform_position: key.split('|')[1] }));
     else SEG.age.forEach(([ag, ash, am]) => SEG.gender.forEach(([g, gsh, gm]) => {
       const s = tot.s * ash * gsh, mult = am * gm; const r = Math.max(0, Math.round(s / (K * mult)));
-      out.push({ age: ag, gender: g, spend: String(Math.round(s)), impressions: String(Math.round(tot.imp * ash * gsh)), clicks: '0', inline_link_clicks: String(Math.round(tot.lc * ash * gsh)), actions: r ? [{ action_type: 'offsite_conversion.fb_pixel_complete_registration', value: String(r) }, { action_type: 'lead', value: String(r) }] : [] });
+      out.push({ age: ag, gender: g, spend: String(Math.round(s)), impressions: String(Math.round(tot.imp * ash * gsh)), clicks: '0', inline_link_clicks: String(Math.round(tot.lc * ash * gsh)), actions: isGM(id) ? messActs(r) : r ? [{ action_type: 'offsite_conversion.fb_pixel_complete_registration', value: String(r) }, { action_type: 'lead', value: String(r) }] : [] });
     }));
     return out;
   }
@@ -5438,6 +5503,8 @@ if (document.readyState === 'loading') {
         return POWERBI_DATA.summary_tt || [];
       } else if (currentProject === 'SL') {
         return POWERBI_DATA.summary_sl || [];
+      } else if (currentProject === 'GM') {
+        return [];
       } else {
         return POWERBI_DATA.summary_all || [];
       }
@@ -5451,6 +5518,8 @@ if (document.readyState === 'loading') {
         return POWERBI_DATA.campaigns.filter(c => c.project === 'TT' || (c.bu && c.bu.includes('Tutor')));
       } else if (currentProject === 'SL') {
         return POWERBI_DATA.campaigns.filter(c => c.project === 'SL');
+      } else if (currentProject === 'GM') {
+        return [];
       } else {
         return POWERBI_DATA.campaigns;
       }
