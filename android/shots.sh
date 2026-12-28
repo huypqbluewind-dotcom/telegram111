@@ -11,4 +11,8 @@ done
 adb shell am start -W -n $P/.PickActivity --ei appWidgetId 5; sleep 3; adb exec-out screencap -p > shots/pick.png
 adb logcat -d -s ADSTEST AndroidRuntime:E > shots/log.txt
 cat shots/log.txt
+# In ảnh ghép (số giả) ra nhật ký để xem lại được
+sudo apt-get install -y -qq imagemagick >/dev/null 2>&1
+montage shots/w_no_0.png shots/w_no_1.png shots/w_yes_0.png shots/w_yes_1.png shots/pick.png -tile 5x1 -geometry 620x+6+0 -quality 72 shots/all.jpg
+base64 -w 800 shots/all.jpg | sed 's/^/SHOT:/'
 exit 0
