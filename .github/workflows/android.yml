@@ -33,11 +33,12 @@ jobs:
       - if: github.ref == 'refs/heads/main'
         env:
           KEY_B64: ${{ secrets.ANDROID_KEY_B64 }}
-          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+          ANDROID_KEY_PASS: adsoptimizer   # chỉ là tên mở file; phần bí mật là secret ANDROID_KEY_B64
           ANDROID_KEY_FILE: ${{ runner.temp }}/sign.p12
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
+          [ -n "$KEY_B64" ] || { echo "::error::Chưa có secret ANDROID_KEY_B64"; exit 1; }
           echo "$KEY_B64" | base64 -d > "$ANDROID_KEY_FILE"
           (cd android && gradle assembleRelease --no-daemon)
           rm -f "$ANDROID_KEY_FILE"
