@@ -119,11 +119,15 @@ final class Ads {
         String token = cfg.optString("t");
         if (token.length() < 20) err = "Mở app để kết nối";
         else {
-          JSONObject fresh = fetch(cfg, token, p);
+          long wait = prefs(c).getLong("pause", 0) - System.currentTimeMillis();
+          if (wait > 0) throw new MetaError(17, "đang nghỉ");
+          JSONObject fresh = fetch(cfg, token, p, accounts(c, token));
           if (fresh != null) return save(c, p, fresh);
           err = "Token không thấy tài khoản";
         }
       } catch (MetaError e) {
+        // Meta báo quá nhiều lượt gọi: nghỉ 1 giờ rồi mới gọi lại
+        if (limited(e.code) && prefs(c).getLong("pause", 0) < System.currentTimeMillis()) prefs(c).edit().putLong("pause", System.currentTimeMillis() + 3600000L).apply();
         err = e.code == 190 ? "Token hết hạn, mở app để đổi" : "Meta đang bận, thử lại sau";
       } catch (Exception e) {
         err = "Chưa kết nối được mạng";
@@ -133,7 +137,26 @@ final class Ads {
     }
   }
 
-  private static JSONObject fetch(JSONObject cfg, String token, String p) throws Exception {
+  static boolean limited(int code) { return code == 4 || code == 17 || code == 32 || code == 613 || (code >= 80000 && code <= 80014); }
+
+  /** [{id, name}]. Nhớ trong 12 giờ để đỡ lượt gọi; đổi token thì tải lại. */
+  private static JSONArray accounts(Context c, String token) throws Exception {
+    SharedPreferences s = prefs(c);
+    String key = String.valueOf(token.hashCode());
+    if (key.equals(s.getString("accs_key", "")) && System.currentTimeMillis() - s.getLong("accs_at", 0) < 12 * 3600000L) return new JSONArray(s.getString("accs", "[]"));
+    JSONArray out = new JSONArray();
+    String next = "";
+    do {
+      JSONObject r = get("me/adaccounts", token, "fields", "id,name", "limit", "200", "after", next);
+      JSONArray list = r.optJSONArray("data");
+      for (int i = 0; list != null && i < list.length(); i++) out.put(list.getJSONObject(i));
+      next = cursor(r);
+    } while (!next.isEmpty());
+    s.edit().putString("accs", out.toString()).putString("accs_key", key).putLong("accs_at", System.currentTimeMillis()).apply();
+    return out;
+  }
+
+  private static JSONObject fetch(JSONObject cfg, String token, String p, JSONArray list) throws Exception {
     String at = cfg.optString("at", "default"), ev = event(cfg, p);
     boolean std = at.equals("default");
     JSONObject types = cfg.optJSONObject("E"), byGoal = cfg.optJSONObject("O");
@@ -143,11 +166,7 @@ final class Ads {
     for (int i = 0; i < 8; i++) days[i] = day(7 - i);
     String range = new JSONObject().put("since", days[0]).put("until", days[7]).toString();
     int found = 0;
-    String next = "";
-    do {
-      JSONObject accs = get("me/adaccounts", token, "fields", "id,name", "limit", "200", "after", next);
-      JSONArray list = accs.optJSONArray("data");
-      for (int i = 0; list != null && i < list.length(); i++) {
+      for (int i = 0; i < list.length(); i++) {
         JSONObject a = list.getJSONObject(i);
         if (!p.equals(project(a.optString("name"), cfg.optJSONArray("ex")))) continue;
         found++;
@@ -169,8 +188,6 @@ final class Ads {
           after = cursor(r);
         } while (!after.isEmpty());
       }
-      next = cursor(accs);
-    } while (!next.isEmpty());
     if (found == 0) return null;
     JSONArray out = new JSONArray();
     for (int i = 0; i < 8; i++) out.put(new JSONObject().put("d", days[i]).put("s", Math.round(v[i][0])).put("n", Math.round(v[i][1])).put("v", Math.round(v[i][2])));
