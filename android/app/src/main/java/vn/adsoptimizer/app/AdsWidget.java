@@ -94,11 +94,14 @@ public class AdsWidget extends AppWidgetProvider {
       String base = f.target ? "mục tiêu" : "TB 7 ngày";
       v.setTextViewText(R.id.hero, Ads.num(f.n) + " " + unit);
       v.setTextViewTextSize(R.id.hero, 2, low ? 24 : !wide && f.n > 999 ? 22 : 30);
-      v.setTextViewText(R.id.cost, has ? Ads.money(f.cost) + "/" + unit : "Chi " + Ads.money(f.s));
+      // Cỡ thấp chỉ đủ một dòng dưới số chính: lỗi được ưu tiên, còn lại là giá kèm màu đắt/rẻ
+      v.setTextViewText(R.id.cost, low && !err.isEmpty() ? err : has ? Ads.money(f.cost) + "/" + unit : "Chi " + Ads.money(f.s));
       String verdict = !err.isEmpty() ? err : !said ? "" : Math.abs(pc) < 5 ? "sát " + base : (pc > 0 ? "đắt" : "rẻ") + " hơn " + Math.abs(pc) + "%" + (wide ? " so với " + base : "");
       v.setTextViewText(R.id.verdict, verdict);
-      show(v, R.id.verdict, !verdict.isEmpty());
-      tint(c, v, R.id.verdict, !err.isEmpty() || pc >= 5 ? R.color.bad : pc <= -5 ? R.color.good : R.color.soft);
+      show(v, R.id.verdict, !low && !verdict.isEmpty());
+      int tone = !err.isEmpty() || pc >= 5 ? R.color.bad : pc <= -5 ? R.color.good : 0;
+      tint(c, v, R.id.verdict, tone == 0 ? R.color.soft : tone);
+      tint(c, v, R.id.cost, low && tone != 0 ? tone : R.color.ink);
       String more = Ads.event(cfg, p).equals("purchase") ? (f.v > 0 && f.s > 0 ? "ROAS " + Ads.num((double) f.v / f.s) : "") : f.avgN > 0 ? "TB " + Ads.num(f.avgN) + "/ngày" : "";
       String spend = !has ? more : "Chi " + Ads.money(f.s) + (more.isEmpty() ? "" : " · " + more);
       v.setTextViewText(R.id.spend, spend);
@@ -106,7 +109,8 @@ public class AdsWidget extends AppWidgetProvider {
       boolean chart = row || h >= 230;
       show(v, R.id.chart, chart);
       if (chart) {
-        int cw = Math.round(row ? (w - 26) / 2 - 10 : w - 26), ch = Math.round(row ? h - 50 : h - 165);
+        // Vẽ theo cỡ thường gặp trên máy, lớn hơn cỡ tối thiểu, để chữ không bị kéo giãn
+        int cw = Math.round(row ? (w + 60) / 2 - 10 : wide ? w + 60 : w + 25), ch = Math.round(row ? h - 40 : h - 155);
         if (Build.VERSION.SDK_INT >= 31) v.setIcon(R.id.chart, "setImageIcon", Icon.createWithBitmap(bars(mode(c, false), f, cw, ch)), Icon.createWithBitmap(bars(mode(c, true), f, cw, ch)));
         else v.setImageViewBitmap(R.id.chart, bars(c, f, cw, ch));
       }
@@ -141,7 +145,7 @@ public class AdsWidget extends AppWidgetProvider {
     Canvas g = new Canvas(b);
     long top = 1;
     for (long n : f.ns) top = Math.max(top, n);
-    float gap = 5 * k, bw = (W - gap * (cols - 1)) / cols, line = 14 * k, room = Math.max(4 * k, H - 2 * line);
+    float gap = 5 * k, bw = (W - gap * (cols - 1)) / cols, line = 14 * k, foot = hdp < 80 ? 0 : line, room = Math.max(4 * k, H - line - foot);
     Paint t = new Paint(Paint.ANTI_ALIAS_FLAG), r = new Paint(Paint.ANTI_ALIAS_FLAG);
     t.setTextAlign(Paint.Align.CENTER);
     String[] wd = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
@@ -154,9 +158,11 @@ public class AdsWidget extends AppWidgetProvider {
       t.setColor(c.getColor(now ? R.color.ink : R.color.soft));
       t.setTextSize(11 * k);
       String s = String.valueOf(f.ns[i]);
-      while (t.measureText(s) > bw + gap - k && t.getTextSize() > 7 * k) t.setTextSize(t.getTextSize() - k / 2);
+      while (t.measureText(s) > bw + (now ? 0 : gap - k) && t.getTextSize() > 7 * k) t.setTextSize(t.getTextSize() - k / 2);
       g.drawText(s, x + bw / 2, y - 3 * k, t);
+      if (foot == 0) continue;
       t.setTextSize(10 * k);
+      while (t.measureText("CN") > bw && t.getTextSize() > 7 * k) t.setTextSize(t.getTextSize() - k / 2);
       Calendar q = Calendar.getInstance();
       q.set(Integer.parseInt(f.ds[i].substring(0, 4)), Integer.parseInt(f.ds[i].substring(5, 7)) - 1, Integer.parseInt(f.ds[i].substring(8)), 12, 0);
       g.drawText(wd[q.get(Calendar.DAY_OF_WEEK) - 1], x + bw / 2, H - 3 * k, t);
