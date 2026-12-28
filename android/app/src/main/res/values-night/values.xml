@@ -1,0 +1,15 @@
+<resources>
+  <color name="bg">#131C2E</color>
+  <color name="ink">#F1F5F9</color>
+  <color name="soft">#9AA8BD</color>
+  <color name="bar">#34435F</color>
+  <color name="accent">#5B9BFF</color>
+  <color name="good">#34D399</color>
+  <color name="bad">#FB7185</color>
+  <style name="App" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+    <item name="android:windowBackground">@color/bg</item>
+    <item name="android:colorAccent">@color/accent</item>
+    <item name="android:statusBarColor">@color/bg</item>
+    <item name="android:navigationBarColor">@color/bg</item>
+  </style>
+</resources>
