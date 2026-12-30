@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.widget.Toast;
 
 /** Các mốc đánh thức app: 8h sáng, khởi động máy, vừa cập nhật, nút "Để sau", kết quả cài đặt. Không mở cho app khác gọi. */
@@ -25,21 +26,27 @@ public class Wake extends BroadcastReceiver {
     return t > now ? t : t + day;
   }
   static void arm(Context c) {
-    PendingIntent p = PendingIntent.getBroadcast(c, 0, new Intent(c, Wake.class).setAction(MORNING), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    c.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next(System.currentTimeMillis()), p);
+    AlarmManager m = c.getSystemService(AlarmManager.class);
+    long at = next(System.currentTimeMillis());
+    m.setWindow(AlarmManager.RTC_WAKEUP, at, 10 * 60000L, morning(c, 0));             // đúng giờ khi máy đang dùng
+    m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at + 60000L, morning(c, 1));      // dự phòng khi máy đang ngủ sâu
+  }
+  private static PendingIntent morning(Context c, int id) {
+    return PendingIntent.getBroadcast(c, id, new Intent(c, Wake.class).setAction(MORNING), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
   }
 
   @Override public void onReceive(Context c, Intent i) {
     String a = String.valueOf(i.getAction());
     if (a.equals(MORNING)) {
       arm(c);
-      SyncJob.morning(c);
+      if (SyncJob.reportDue(c)) SyncJob.morning(c);
     } else if (a.equals(LATER)) {
       c.getSystemService(NotificationManager.class).cancel(i.getIntExtra("id", 0));
       later(c, i.getStringExtra("keys"));
       SyncJob.once(c, 0);
     } else if (a.equals(INSTALL)) {
       int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+      Log.i("AdsOptimizer", "cài đặt: " + s + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
       if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
         Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
         if (ask != null) c.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

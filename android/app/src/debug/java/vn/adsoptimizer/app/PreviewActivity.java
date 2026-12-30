@@ -67,6 +67,7 @@ public class PreviewActivity extends Activity {
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    if (getIntent().getBooleanExtra("install", false)) { Update.install(this); return; }
     if (getIntent().getBooleanExtra("job", false)) { TestJob.start(getApplicationContext()); finish(); return; }
     if (getIntent().getBooleanExtra("result", false)) {
       JSONObject t = Ads.todo(this, "SL"), d = Ads.data(this, "SL");
@@ -85,8 +86,8 @@ public class PreviewActivity extends Activity {
           Log.i("ADSTEST", "vercel: mã " + code + ", có ETag=" + h.getHeaderField("ETag") + ", " + x.length + " byte, hợp lệ=" + Shell.good(x));
         } catch (Exception e) { Log.i("ADSTEST", "vercel lỗi " + e); }
         boolean one = Shell.refresh(this), two = Shell.refresh(this);
-        Log.i("ADSTEST", "bản lưu web: lần 1=" + one + ", lần 2=" + two + ", số bản mới nhất=" + Update.latest(this, 0) + ", của mình=" + Update.mine(this) + ", tên thử=" + Update.number("Ads Optimizer Android 1.0.20"));
-        runOnUiThread(() -> { Wake.arm(this); Update.install(getApplicationContext()); });
+        Log.i("ADSTEST", "bản lưu web: đã có=" + !Shell.version(this).isEmpty() + ", lần 1=" + one + ", lần 2=" + two + ", số bản mới nhất=" + Update.latest(this, 0) + ", của mình=" + Update.mine(this) + ", tên thử=" + Update.number("Ads Optimizer Android 1.0.20"));
+        runOnUiThread(() -> Wake.arm(this));
       }).start();
       Log.i("ADSTEST", "CHẠY NGẦM: việc=" + t.optJSONArray("tasks") + " ngân sách=" + t.opt("pct") + " err=" + d.opt("err") + " hôm nay=" + (d.optJSONArray("days") == null ? null : d.optJSONArray("days").opt(7)) + " đã báo=" + Ads.prefs(this).getString("seen_SL", "").replace("\n", " "));
       finish();
