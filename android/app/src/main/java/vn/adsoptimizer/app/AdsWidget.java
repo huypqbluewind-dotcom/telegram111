@@ -125,7 +125,7 @@ public class AdsWidget extends AppWidgetProvider {
     long time = d.optLong("at");
     v.setTextViewText(R.id.name, Ads.name(p));
     v.setTextViewText(R.id.time, busy ? "đang tải…" : wide && time > 0 ? "hôm nay · " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(time)) : "");
-    v.setTextViewText(R.id.count, tasks == null || grid > 0 ? "" : total > 0 ? total + " việc" : "");
+    v.setTextViewText(R.id.count, tasks == null || grid > 0 || !wide && h < 155 ? "" : total > 0 ? total + " việc" : "");
     v.setTextColor(R.id.count, total == 0 ? k0.good : n > 0 && tasks.optJSONObject(0).optString("t").equals("scale") ? k0.good : k0.bad);
 
     // Chi tiêu, % ngân sách và thanh tiến độ có vạch mức nên tiêu
@@ -135,7 +135,7 @@ public class AdsWidget extends AppWidgetProvider {
     v.setTextViewText(R.id.under, budget);
     show(v, R.id.under, !wide && !budget.isEmpty());
     for (int x : new int[]{R.id.pct, R.id.under}) v.setTextColor(x, err.isEmpty() ? k0.soft : k0.bad);
-    show(v, R.id.bar, f.ok && used >= 0);
+    show(v, R.id.bar, f.ok && used >= 0 && (wide || h >= 155));
     if (f.ok && used >= 0) v.setImageViewBitmap(R.id.bar, bar(c, k0, used, exp, wide ? w + 70 : w + 20));
     boolean pace = grid > 0 && !tight && used >= 0;
     show(v, R.id.pace, pace);
