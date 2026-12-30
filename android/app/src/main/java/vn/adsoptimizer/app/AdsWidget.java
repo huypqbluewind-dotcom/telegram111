@@ -20,6 +20,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.json.JSONArray;
@@ -83,6 +84,11 @@ public class AdsWidget extends AppWidgetProvider {
     Set<String> s = new LinkedHashSet<>();
     for (int id : ids(c)) if (project(c, id) != null) s.add(project(c, id));
     return s;
+  }
+  /** Đổi danh sách dự án trong app: widget đang hiện dự án đã bỏ thì chuyển về dự án đầu tiên còn lại. */
+  static void keepIn(Context c, List<String> l) {
+    for (int id : ids(c)) if (project(c, id) != null && !l.contains(project(c, id))) Ads.prefs(c).edit().putString("w_" + id, l.get(0)).apply();
+    drawAll(c);
   }
   static void drawAll(Context c) { for (int id : ids(c)) draw(c, AppWidgetManager.getInstance(c), id, false); }
 
@@ -203,7 +209,10 @@ public class AdsWidget extends AppWidgetProvider {
 
     v.setOnClickPendingIntent(android.R.id.background, open(c, p, ""));
     v.setOnClickPendingIntent(R.id.refresh, send(c, REFRESH, id));
-    v.setOnClickPendingIntent(R.id.pick, send(c, NEXT, id));
+    // Chỉ còn một dự án thì bỏ mũi tên, chạm tên cũng là mở app
+    boolean many = Ads.list(cfg).size() > 1 || !Ads.list(cfg).contains(p);
+    show(v, R.id.swap, many);
+    v.setOnClickPendingIntent(R.id.pick, many ? send(c, NEXT, id) : open(c, p, ""));
     return v;
   }
 

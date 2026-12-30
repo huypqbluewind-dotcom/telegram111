@@ -31,7 +31,7 @@ import org.json.JSONTokener;
 public class MainActivity extends Activity {
   static final String HOST = "metaadsminiapp.vercel.app", HOME = "https://" + HOST + "/";
   // Token và cài đặt mà app web đang dùng, chỉ lưu trong máy để widget đọc số.
-  static final String READ = "(function(){try{var o={t:getToken(),ev:S.events,tg:S.targets,at:S.attribution,ex:excludedList(),vis:PROJ_ORDER.filter(function(p){return META_PROJ.indexOf(p)>=0&&projVisible(p)}),E:{},O:OBJECTIVE_EVENT};"
+  static final String READ = "(function(){try{var o={t:getToken(),ev:S.events,tg:S.targets,at:S.attribution,ex:excludedList(),vis:widgetProjects(),E:{},O:OBJECTIVE_EVENT};"
       + "for(var k in EVENTS)o.E[k]=EVENTS[k].types;return JSON.stringify(o)}catch(e){return ''}})()";
   // Tải file CSV và giữ màn hình sáng: WebView không tự làm được.
   static final String HOOK = "(function(){if(window.__ads)return;window.__ads=1;var c=HTMLAnchorElement.prototype.click;"
@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
         snap();
         if (j.equals(Ads.prefs(this).getString("cfg", ""))) return;
         Ads.prefs(this).edit().putString("cfg", j).apply();
+        AdsWidget.keepIn(this, Ads.list(new JSONObject(j)));
         if (AdsWidget.ids(this).length > 0) SyncJob.once(this, 0);
       } catch (Exception e) { /* trang chưa sẵn sàng, lần sau đọc lại */ }
     });
