@@ -1,0 +1,50 @@
+name: APK
+on:
+  push:
+    branches: [main, android-app]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      # Chỉ kiểm tra biên dịch. Bước ký và phát hành thêm sau, khi đã có secret chứa khoá ký.
+      - run: gradle assembleDebug --no-daemon --stacktrace
+        working-directory: android
+      # Ảnh widget với số giả, để xem giao diện trước khi phát hành
+      - if: github.ref == 'refs/heads/android-app'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - if: github.ref == 'refs/heads/android-app'
+        uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 34, arch: x86_64, profile: pixel_6, disable-animations: true, script: bash android/shots.sh }
+      - if: github.ref == 'refs/heads/android-app'
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots, retention-days: 3 }
+      # Nhánh main: ký bằng khoá trong Secrets rồi đăng APK
+      - if: github.ref == 'refs/heads/main'
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEY_B64 }}
+          ANDROID_KEY_PASS: adsoptimizer   # chỉ là tên mở file; phần bí mật là secret ANDROID_KEY_B64
+          ANDROID_KEY_FILE: ${{ runner.temp }}/sign.p12
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          [ -n "$KEY_B64" ] || { echo "::error::Chưa có secret ANDROID_KEY_B64"; exit 1; }
+          echo "$KEY_B64" | base64 -d > "$ANDROID_KEY_FILE"
+          (cd android && gradle assembleRelease --no-daemon)
+          rm -f "$ANDROID_KEY_FILE"
+          cp android/app/build/outputs/apk/release/app-release.apk AdsOptimizer.apk
+          "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs AdsOptimizer.apk | grep SHA-256
+          T="Ads Optimizer Android 1.0.${{ github.run_number }}"
+          gh release view android >/dev/null 2>&1 || gh release create android --title "$T" --notes "Tải AdsOptimizer.apk về điện thoại rồi mở để cài."
+          gh release upload android AdsOptimizer.apk --clobber
+          gh release edit android --title "$T"

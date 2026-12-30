@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+# Khoá ký không bao giờ được đưa lên repo
+*.p12
+*.jks
+*.keystore

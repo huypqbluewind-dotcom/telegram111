@@ -1,0 +1,18 @@
+<resources>
+  <string name="widget_desc">Kết quả, giá và chi tiêu hôm nay của một dự án</string>
+  <color name="bg">#FFFFFF</color>
+  <color name="ink">#0F172A</color>
+  <color name="soft">#526075</color>
+  <color name="bar">#C9D5EA</color>
+  <color name="accent">#2563EB</color>
+  <color name="good">#047857</color>
+  <color name="bad">#C02626</color>
+  <style name="App" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowBackground">@color/bg</item>
+    <item name="android:colorAccent">@color/accent</item>
+    <item name="android:statusBarColor">@color/bg</item>
+    <item name="android:navigationBarColor">@color/bg</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="27">true</item>
+  </style>
+</resources>
