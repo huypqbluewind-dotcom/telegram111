@@ -10,7 +10,7 @@
   </LinearLayout>
   <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="middle" android:includeFontPadding="false" android:textColor="@color/ink" android:textSize="14sp" android:layout_marginTop="4dp"/>
   <TextView android:id="@+id/sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" android:textColor="@color/soft" android:textSize="12sp" android:layout_marginTop="3dp"/>
-  <View android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+  <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
   <TextView android:id="@+id/figs" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" android:textColor="@color/soft" android:textSize="12sp" />
   <TextView android:id="@+id/money" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" android:textColor="@color/soft" android:textSize="12sp" android:layout_marginTop="3dp"/>
   <ProgressBar android:id="@+id/bar" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="6dp" android:max="100" android:progressDrawable="@drawable/w_bar"/>
