@@ -5,3 +5,4 @@ local.properties
 *.p12
 *.jks
 *.keystore
+app/src/debug/assets/

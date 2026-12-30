@@ -47,6 +47,13 @@ public class PreviewActivity extends Activity {
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    if (getIntent().getBooleanExtra("job", false)) { TestJob.start(getApplicationContext()); finish(); return; }
+    if (getIntent().getBooleanExtra("result", false)) {
+      JSONObject t = Ads.todo(this, "SL"), d = Ads.data(this, "SL");
+      Log.i("ADSTEST", "CHẠY NGẦM: việc=" + t.optJSONArray("tasks") + " ngân sách=" + t.opt("pct") + " err=" + d.opt("err") + " hôm nay=" + (d.optJSONArray("days") == null ? null : d.optJSONArray("days").opt(7)) + " đã báo=" + Ads.prefs(this).getString("seen_SL", "").replace("\n", " "));
+      finish();
+      return;
+    }
     page = new LinearLayout(this);
     page.setOrientation(LinearLayout.VERTICAL);
     page.setPadding(30, 90, 30, 30);

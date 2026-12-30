@@ -9,6 +9,11 @@ for n in no yes; do
   done
 done
 adb shell am start -W -n $P/.PickActivity --ei appWidgetId 5; sleep 3; adb exec-out screencap -p > shots/pick.png
+adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+# Chạy ngầm trọn đường với Meta giả, app không mở trên màn hình
+adb shell am start -W -n $P/.PreviewActivity --ez job true; adb shell input keyevent HOME; sleep 45
+adb shell am start -W -n $P/.PreviewActivity --ez result true; sleep 2; adb shell input keyevent HOME
+adb shell cmd statusbar expand-notifications; sleep 3; adb exec-out screencap -p > shots/pick.png; adb shell cmd statusbar collapse
 adb logcat -d -s ADSTEST AndroidRuntime:E > shots/log.txt
 cat shots/log.txt
 # In ảnh ghép (số giả) ra nhật ký để xem lại được

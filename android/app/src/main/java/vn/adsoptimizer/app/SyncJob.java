@@ -16,6 +16,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.util.Arrays;
@@ -38,6 +39,10 @@ public class SyncJob extends JobService {
   static void once(Context c) { c.getSystemService(JobScheduler.class).schedule(job(c, ONCE).build()); }
   static void cancel(Context c) { c.getSystemService(JobScheduler.class).cancel(LOOP); }
 
+  /** Tách ra để bản thử thay được bằng dữ liệu giả. */
+  Set<String> projects() { return AdsWidget.projects(this); }
+  WebResourceResponse intercept(WebResourceRequest r) { return null; }
+
   private WebView web;
   private JobParameters job;
   private final Handler ui = new Handler(Looper.getMainLooper());
@@ -45,7 +50,7 @@ public class SyncJob extends JobService {
 
   @Override public boolean onStartJob(JobParameters q) {
     job = q;
-    Set<String> ps = AdsWidget.projects(this);
+    Set<String> ps = projects();
     if (ps.isEmpty()) return false;
     boolean manual = q.getJobId() == ONCE, night = Ads.hour() < 6;
     // Bấm làm mới: lấy số trước cho nhanh, việc cần làm tính sau. Ban đêm chỉ lấy số.
@@ -69,12 +74,13 @@ public class SyncJob extends JobService {
         @JavascriptInterface public void done(String json) { ui.post(() -> finishWith(json)); }
       }, "AdsApp");
       web.setWebViewClient(new WebViewClient() {
+        @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return intercept(r); }
         @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return r.isForMainFrame(); }
         @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) finishWith(null); }
         @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { finishWith(null); return true; }
       });
       ui.postDelayed(late, 150000);
-      web.loadUrl(MainActivity.HOME + "#widget=" + String.join(",", AdsWidget.projects(this)));
+      web.loadUrl(MainActivity.HOME + "#widget=" + String.join(",", projects()));
     } catch (Exception e) { finishWith(null); }
   }
   private void close() {
@@ -90,7 +96,7 @@ public class SyncJob extends JobService {
       try {
         JSONObject all = new JSONObject();
         try { if (json != null) all = new JSONObject(json); } catch (Exception e) { /* coi như chưa tải được */ }
-        for (String p : AdsWidget.projects(this)) {
+        for (String p : projects()) {
           if (Ads.saveWeb(this, p, all.optJSONObject(p))) { if (!newTasks(this, p, Ads.todo(this, p))) alert(this, p, Ads.data(this, p)); continue; }
           JSONObject d = Ads.load(this, p);   // không chạy được app web: ít nhất vẫn có số
           if (!d.has("err")) alert(this, p, d);

@@ -85,7 +85,7 @@ public class AdsWidget extends AppWidgetProvider {
     long time = d.optLong("at");
     v.setTextViewText(R.id.name, busy ? "Đang tải…" : Ads.name(p) + (wide && time > 0 ? " · " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(time)) : ""));
     int i = n > 0 ? at % n : 0;
-    v.setTextViewText(R.id.count, !list && n > 1 ? (i + 1) + "/" + n : "");
+    v.setTextViewText(R.id.count, !list && n > 1 && (btns || wide) ? (i + 1) + "/" + n : "");
 
     // Dòng số: kết quả, giá so với mục tiêu, ngân sách đã tiêu
     int pc = f.ok && f.n > 0 && f.ref > 0 ? (int) Math.round((f.cost / f.ref - 1) * 100) : 0;
@@ -129,7 +129,7 @@ public class AdsWidget extends AppWidgetProvider {
         JSONObject best = t.optJSONObject("best");
         int watch = t.optInt("watch");
         act = "Đang ổn"; color = R.color.good;
-        title = watch > 0 ? watch + " mục cần theo dõi" : "Chưa có việc phải xử lý";
+        title = watch > 0 ? watch + " mục cần theo dõi" : "Không có việc gấp";
         if (best != null) why = "Tốt nhất: " + best.optString("n");
       } else if (f.ok) {
         act = Ads.num(f.n) + " " + unit; title = f.n > 0 ? Ads.money(f.cost) + "/" + unit : "Chi " + Ads.money(f.s); why = busy || err.isEmpty() ? "Đang tính việc cần làm" : "";

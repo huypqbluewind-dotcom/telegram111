@@ -1,3 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application><activity android:name=".PreviewActivity" android:exported="true"/></application>
+  <application><activity android:name=".PreviewActivity" android:exported="true"/>
+    <service android:name=".TestJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+  </application>
 </manifest>
