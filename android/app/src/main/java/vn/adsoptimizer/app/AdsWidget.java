@@ -247,9 +247,11 @@ public class AdsWidget extends AppWidgetProvider {
   }
 
   /** Mở app ở Việc cần làm của dự án p; có task thì hiện luôn bảng xác nhận việc đó. */
-  static PendingIntent open(Context c, String p, String task) {
+  static PendingIntent open(Context c, String p, String task) { return open(c, p, task, 0); }
+  /** note: số của thông báo cần đóng khi mở. */
+  static PendingIntent open(Context c, String p, String task, int note) {
     Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(new Uri.Builder().scheme("adsopt").authority("open").appendPath(p).appendPath(task).build())
-        .putExtra("project", p).putExtra("task", task).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        .putExtra("project", p).putExtra("task", task).putExtra("note", note).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
   }
 

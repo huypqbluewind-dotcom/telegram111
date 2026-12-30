@@ -13,9 +13,11 @@ adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 # Chạy ngầm trọn đường với Meta giả, app không mở trên màn hình
 adb shell am force-stop $P; adb shell am start -W -n $P/.PreviewActivity --ez job true; adb shell input keyevent HOME; sleep 45
 adb shell am start -W -n $P/.PreviewActivity --ez result true; sleep 2; adb shell input keyevent HOME
-adb shell cmd statusbar expand-notifications; sleep 3; adb exec-out screencap -p > shots/pick.png; adb shell cmd statusbar collapse
+adb shell cmd statusbar expand-notifications; sleep 2; adb shell input swipe 500 1050 500 1500 300; sleep 2; adb exec-out screencap -p > shots/pick.png; adb shell cmd statusbar collapse
+sleep 12; adb shell dumpsys activity activities | grep -m3 -iE "ResumedActivity|packageinstaller" | cut -c1-160 > shots/inst.txt
+adb shell dumpsys alarm | grep -A3 "vn.adsoptimizer.app.MORNING" | head -6 | cut -c1-200 >> shots/inst.txt
 adb logcat -d -s ADSTEST AndroidRuntime:E chromium:E > shots/log.txt
-cat shots/log.txt
+cat shots/log.txt; sed "s/^/INST: /" shots/inst.txt
 # In ảnh ghép (số giả) ra nhật ký để xem lại được
 sudo apt-get install -y -qq imagemagick >/dev/null 2>&1
 montage shots/w_yes_0.png shots/w_yes_1.png shots/pick.png -tile 3x1 -geometry 800x+6+0 -quality 72 shots/all.jpg

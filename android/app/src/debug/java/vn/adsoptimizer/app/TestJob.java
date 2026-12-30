@@ -20,10 +20,11 @@ import org.json.JSONObject;
 /** Chỉ có trong bản debug: chạy ngầm đúng như thật, nhưng trang web lấy từ file kèm theo và Meta là giả. */
 public class TestJob extends SyncJob {
   static void start(Context c) {
-    try { Ads.prefs(c).edit().clear().putString("cfg", new JSONObject().put("t", "token-gia-de-thu-0123456789").toString()).commit(); } catch (Exception e) { return; }
+    try { Ads.prefs(c).edit().clear().putString("cfg", new JSONObject().put("t", "token-gia-de-thu-0123456789").put("vis", new JSONArray().put("SL").put("GM")).toString()).commit(); } catch (Exception e) { return; }
     c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(9, new ComponentName(c, TestJob.class)).setMinimumLatency(4000).setOverrideDeadline(5000).build());
   }
-  @Override Set<String> projects() { Ads.testHour = 12; return Collections.singleton("SL"); }
+  @Override Set<String> watched() { return Collections.singleton("SL"); }
+  @Override Set<String> projects() { Ads.testHour = 9; return Collections.singleton("SL"); }
 
   @Override WebResourceResponse intercept(WebResourceRequest r) {
     Uri u = r.getUrl();
