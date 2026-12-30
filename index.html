@@ -3158,6 +3158,21 @@ function messFunnel(m, ref) {
 }
 
 // ---------- TAB VIỆC CẦN LÀM ----------
+// 6 ô số liệu của thẻ tổng quan. Tab Việc cần làm và widget Android dùng chung.  w = dòng phụ bản ngắn cho widget
+function kpiList(p, m, avg, tg) {
+  const K = tg.v, f1 = v => v.toFixed(1).replace('.', ','), diff = K && m.r ? (m.cpr <= K ? '▼ ' : '▲ ') + pct(Math.abs(m.cpr / K - 1) * 100, 0) : '';
+  return [
+    { l: resultLabel(p), v: nf.format(m.r), s: 'TB/ngày 7N: ' + f1(avg.r / 7), w: 'TB ' + f1(avg.r / 7) + '/ngày' },
+    { l: isMess(p) ? 'Chi phí / tin nhắn' : 'CPR', v: m.r ? vnd(m.cpr) : '—', c: !K || !m.r ? '' : m.cpr <= K ? 'good' : m.cpr <= K * S.cutX ? 'warn' : 'bad',
+      s: K ? 'Mục tiêu ' + k(K) + (tg.auto ? ' (tự động)' : '') + (diff ? ' · ' + diff : '') : 'Chưa đặt mục tiêu', w: K ? (diff ? diff + ' · ' : '') + 'MT ' + k(K) : 'Chưa có mục tiêu' },
+    { l: 'CTR link', v: pct(m.ctrL), s: '7N: ' + pct(avg.ctrL) },
+    { l: 'CPM', v: k(m.cpm), s: '7N: ' + k(avg.cpm) },
+    { l: 'Click → ' + resultLabel(p, true), v: pct(m.cr), s: nf.format(m.lc) + ' click' },
+    isSales(p) ? { l: 'Doanh thu từ QC', v: k(m.rv || 0), s: 'ROAS ' + f1(m.roas) + ' · 7N: ' + f1(avg.roas), w: 'ROAS ' + f1(m.roas) }
+      : { l: 'Chi TB/ngày 7N', v: k(avg.s / 7), s: costLabel(p) + ' 7N: ' + (avg.r ? k(avg.cpr) : '—') }
+  ];
+}
+
 function renderTodo() {
   if (D) ensureAds(false);
   { const n = $('accNote'); if (n) {
@@ -3178,23 +3193,13 @@ function renderTodo() {
   const budget = scopeBudget();
   const ef = today ? expectedFrac() : 1;
   $('focusNote').textContent = today ? ('Giờ VN ' + hhmm(Date.now()) + ' · nên tiêu ~' + Math.round(ef * 100) + '% ngân sách') : ('Đánh giá cả ngày ' + ddmm(D.days[1]));
-  const cprCls = !K || !m.r ? '' : m.cpr <= K ? 'good' : m.cpr <= K * S.cutX ? 'warn' : 'bad';
-  const cprTxt = !m.r ? '—' : vnd(m.cpr);
-  const cprSub = K ? ('Mục tiêu ' + k(K) + (tg.auto ? ' (tự động)' : '') + (m.r ? ' · ' + (m.cpr <= K ? '▼ ' : '▲ ') + pct(Math.abs(m.cpr / K - 1) * 100, 0) : '')) : 'Chưa đặt mục tiêu';
   const spPct = budget ? m.s / budget * 100 : 0;
   const paceLbl = today && budget ? (spPct < ef * 100 * 0.7 ? '<span class="warn">Đang tiêu chậm hơn dự kiến</span>' : spPct > ef * 100 * 1.3 ? '<span class="warn">Đang tiêu nhanh hơn dự kiến</span>' : '<span class="good">Tốc độ tiêu bình thường</span>') : '';
-  const avgDay = avg.s / 7, avgR = avg.r / 7;
   $('healthCard').innerHTML = `<div class="card health">
     <div class="row between"><span class="xs muted b" style="text-transform:uppercase;letter-spacing:.05em">${esc(PROJ_NAME[currentProject])} · ${today ? 'Hôm nay' : 'Hôm qua ' + ddmm(D.days[1])}</span><span class="xs muted">${budget ? 'Ngân sách/ngày ' + k(budget) : ''}</span></div>
     <div class="row" style="align-items:baseline;gap:8px;margin-top:4px"><span class="big num">${vnd(m.s)}</span><span class="sm muted">${budget ? pct(spPct, 0) + ' ngân sách' : ''}</span></div>
     ${budget ? `<div class="bar" style="margin:8px 0 4px"><i style="width:${Math.min(100, spPct)}%"></i>${today ? `<u style="left:${Math.min(100, ef * 100)}%" title="Mức nên tiêu giờ này"></u>` : ''}</div><div class="xs muted">${paceLbl}${today ? ' · vạch trắng = mức nên tiêu giờ này' : ''}</div>` : ''}
-    <div class="kgrid" style="margin-top:12px">
-      <div class="kpi"><div class="l">${resultLabel()}</div><div class="v num">${nf.format(m.r)}</div><div class="s">TB/ngày 7N: ${avgR.toFixed(1).replace('.', ',')}</div></div>
-      <div class="kpi"><div class="l">${isMess() ? 'Chi phí / tin nhắn' : 'CPR'}</div><div class="v num ${cprCls}">${cprTxt}</div><div class="s">${cprSub}</div></div>
-      <div class="kpi"><div class="l">CTR link</div><div class="v num">${pct(m.ctrL)}</div><div class="s">7N: ${pct(avg.ctrL)}</div></div>
-      <div class="kpi"><div class="l">CPM</div><div class="v num">${k(m.cpm)}</div><div class="s">7N: ${k(avg.cpm)}</div></div>
-      <div class="kpi"><div class="l">Click → ${resultLabel(null, true)}</div><div class="v num">${pct(m.cr)}</div><div class="s">${nf.format(m.lc)} click</div></div>
-      <div class="kpi"><div class="l">Chi TB/ngày 7N</div><div class="v num">${k(avgDay)}</div><div class="s">${costLabel()} 7N: ${avg.r ? k(avg.cpr) : '—'}</div></div>
+    <div class="kgrid" style="margin-top:12px">${kpiList(currentProject, m, avg, tg).map(x => `<div class="kpi"><div class="l">${esc(x.l)}</div><div class="v num ${x.c || ''}">${esc(x.v)}</div><div class="s">${esc(x.s)}</div></div>`).join('')}
     </div>${isMess() ? messFunnel(m, avg) : ''}</div>`;
 
   const act = RECS.filter(r => !r.snoozed);
@@ -5492,6 +5497,7 @@ const AO_WIDGET = {
       return {
         at: Math.min(...accs.map(a => D.accFetched[a.id])), day: D.days[0], unit: u, ref: targetFor(p).v || 0, target: !targetFor(p).auto,
         days: D.days.slice(0, 8).reverse().map(d => { const x = projAgg(p, [d]); return { d, s: Math.round(x.s), n: Math.round(x.r), v: Math.round(x.rv || 0) }; }),
+        kpi: kpiList(p, m, projAgg(p, D.days.slice(1, 8)), targetFor(p)).map(x => ({ l: x.l, v: x.v, s: x.w || x.s, c: x.c || '' })), spend: vnd(m.s), budgetText: b ? k(b) : '',
         budget: Math.round(b), pct: b ? Math.round(m.s / b * 100) : -1, exp: Math.round(expectedFrac() * 100),
         count: todo.length, watch: open.length - todo.length, best: best ? { n: best.n, r: best.m.r, c: Math.round(best.m.cpr) } : null,
         tasks: todo.slice(0, 12).map(r => ({ k: r.key, t: r.type, a: AO_WIDGET.act(r.action), n: r.ent.name, s: tidy(r.badge) + (r.type === 'scale' && r.t.r ? ' · ' + r.t.r + ' ' + u : '') }))
