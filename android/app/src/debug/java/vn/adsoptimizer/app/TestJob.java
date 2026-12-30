@@ -23,7 +23,7 @@ public class TestJob extends SyncJob {
     try { Ads.prefs(c).edit().clear().putString("cfg", new JSONObject().put("t", "token-gia-de-thu-0123456789").toString()).commit(); } catch (Exception e) { return; }
     c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(9, new ComponentName(c, TestJob.class)).setMinimumLatency(4000).setOverrideDeadline(5000).build());
   }
-  @Override Set<String> projects() { return Collections.singleton("SL"); }
+  @Override Set<String> projects() { Ads.testHour = 12; return Collections.singleton("SL"); }
 
   @Override WebResourceResponse intercept(WebResourceRequest r) {
     Uri u = r.getUrl();

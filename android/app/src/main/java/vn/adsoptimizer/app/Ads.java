@@ -75,7 +75,8 @@ final class Ads {
     return f.format(new Date(System.currentTimeMillis() - ago * 86400000L));
   }
 
-  static int hour() { return (int) ((System.currentTimeMillis() / 3600000L + 7) % 24); }
+  static int testHour = -1;   // chỉ bản thử đặt giá trị này
+  static int hour() { return testHour >= 0 ? testHour : (int) ((System.currentTimeMillis() / 3600000L + 7) % 24); }
 
   /** Cùng thứ tự với projectOf() trong index.html. */
   static String project(String n, JSONArray ex) {
