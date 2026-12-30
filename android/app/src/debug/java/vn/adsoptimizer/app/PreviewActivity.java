@@ -84,6 +84,8 @@ public class PreviewActivity extends Activity {
           int code = h.getResponseCode();
           byte[] x = Shell.bytes(code >= 400 ? h.getErrorStream() : h.getInputStream());
           Log.i("ADSTEST", "vercel: mã " + code + ", có ETag=" + h.getHeaderField("ETag") + ", " + x.length + " byte, hợp lệ=" + Shell.good(x));
+          h = (java.net.HttpURLConnection) new java.net.URL(MainActivity.HOME + "pbi-data.js").openConnection();
+          Log.i("ADSTEST", "vercel pbi: mã " + h.getResponseCode() + ", " + h.getContentType() + ", " + Shell.bytes(h.getInputStream()).length + " byte");
         } catch (Exception e) { Log.i("ADSTEST", "vercel lỗi " + e); }
         boolean one = Shell.refresh(this), two = Shell.refresh(this);
         Log.i("ADSTEST", "bản lưu web: đã có=" + !Shell.version(this).isEmpty() + ", lần 1=" + one + ", lần 2=" + two + ", số bản mới nhất=" + Update.latest(this, 0) + ", của mình=" + Update.mine(this) + ", tên thử=" + Update.number("Ads Optimizer Android 1.0.20"));
