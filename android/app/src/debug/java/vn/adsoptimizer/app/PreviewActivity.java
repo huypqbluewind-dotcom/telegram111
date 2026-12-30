@@ -97,7 +97,7 @@ public class PreviewActivity extends Activity {
         row(new Object[]{"GD", demo(0, 180000, 0, "Token hết hạn, mở app để đổi"), 350, 162, none});
         row(new Object[]{"SL", none, 165, 162, none}, new Object[]{"GM", demo(12, 310000, 0, null), 165, 162, gm});
       }
-      JSONObject cv = new JSONObject().put("vis", new JSONArray("[\"GD\",\"SL\",\"GM\"]"));
+      JSONObject cv = new JSONObject().put("vis", new JSONArray("[\"SL\",\"GM\"]"));
       Log.i("ADSTEST", "xoay: SL>" + Ads.next(cv, "SL") + " GM>" + Ads.next(cv, "GM") + " TT>" + Ads.next(cv, "TT") + " rỗng TT>" + Ads.next(new JSONObject(), "TT"));
       String[] nt = SyncJob.fresh(sl, new java.util.HashSet<>(java.util.Arrays.asList("k1")));
       Log.i("ADSTEST", "thông báo: " + nt[0] + " | " + nt[1].replace("\n", " / ") + " | mở: " + nt[3]);

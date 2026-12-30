@@ -882,6 +882,11 @@ var projVis = LS.get('ao_projvis', {}) || {};               // { GD: false, ... 
 const META_PROJ = ['GD', 'AI', 'TT', 'SL', 'GM'];           // các dự án chạy trên Meta
 const PROJ_ORDER = ['GD', 'AI', 'TT', 'SL', 'GM', 'TIK', 'ALL'];
 function projVisible(p) { return projVis[p] !== false; }
+// Dự án mà widget Android xoay vòng. Chưa chọn riêng thì theo thanh dự án của app.
+function widgetProjects() {
+  const l = LS.get('ao_widgetproj', null), own = Array.isArray(l) ? META_PROJ.filter(p => l.includes(p)) : [];
+  return own.length ? own : META_PROJ.filter(projVisible);
+}
 var currentProject = LS.get('ao_project', 'GD');   // dùng chung với Power BI
 function applyProjVis() {
   if (!PROJ_ORDER.some(projVisible)) projVis = {};   // luôn còn ít nhất một dự án
@@ -4726,6 +4731,7 @@ function renderSettings() {
     <div class="card">
       <div class="hint" style="margin:0 0 6px">Chọn dự án hiện trên thanh trên cùng. Tab “Tất cả” vẫn tính cả các dự án đang ẩn.</div>
       ${PROJ_ORDER.map(p => `<label class="row" style="gap:10px;padding:8px 0;border-top:1px solid var(--border);cursor:pointer"><input type="checkbox" class="chk" data-projvis="${p}" ${projVisible(p) ? 'checked' : ''} style="width:18px;height:18px"><span class="sm b">${PROJ_NAME[p]}</span></label>`).join('')}
+      ${window.AdsApp ? `<div class="b sm" style="margin-top:14px">Dự án trên widget</div><p class="hint">Chạm tên dự án trên widget thì chỉ chuyển trong các dự án được tick ở đây.</p>${META_PROJ.map(p => `<label class="row" style="gap:10px;padding:8px 0;border-top:1px solid var(--border);cursor:pointer"><input type="checkbox" class="chk" data-widproj="${p}" ${widgetProjects().includes(p) ? 'checked' : ''} style="width:18px;height:18px"><span class="sm b">${PROJ_NAME[p]}</span></label>`).join('')}` : ''}
     </div>
 
     <div class="h2">🎯 Mục tiêu theo dự án</div>
@@ -5078,7 +5084,7 @@ applyNav();
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
   if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -5092,6 +5098,11 @@ document.addEventListener('click', ev => {
   if (ds.tiktog !== undefined) { const r = tikFind(ds.tiktog); if (r) tikConfirm((r.on ? 'Tắt' : 'Bật') + ' chiến dịch <b>' + esc(r.name) + '</b> (' + esc(r.accName) + ')?', () => tikSetStatus(ds.tiktog, !r.on)); return; }
   if (ds.tikopen !== undefined) { openTikCampaign(ds.tikopen); return; }
   if (ds.tikpick !== undefined) { tikPick(ds.tikpick); return; }
+  if (ds.widproj !== undefined) {
+    const p = ds.widproj, now = widgetProjects(), l = t.checked ? now.concat(p) : now.filter(x => x !== p);
+    if (!l.length) { t.checked = true; toast('Cần giữ ít nhất một dự án', 'err'); return; }
+    LS.set('ao_widgetproj', META_PROJ.filter(x => l.includes(x))); return;
+  }
   if (ds.projvis !== undefined) {
     const p = ds.projvis, on = t.checked;
     if (!on && PROJ_ORDER.filter(x => x !== p && projVisible(x)).length === 0) { t.checked = true; toast('Cần giữ ít nhất một dự án', 'err'); return; }

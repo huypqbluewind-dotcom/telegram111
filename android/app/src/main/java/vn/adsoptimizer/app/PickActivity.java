@@ -41,7 +41,7 @@ public class PickActivity extends Activity {
         s.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
       }
       l.addView(s);
-      for (String p : Ads.KEYS) l.addView(button(Ads.name(p), () -> choose(p)));
+      for (String p : Ads.list(Ads.cfg(this))) l.addView(button(Ads.name(p), () -> choose(p)));
     }
     ScrollView sv = new ScrollView(this);
     sv.setFitsSystemWindows(true);
