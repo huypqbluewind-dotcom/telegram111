@@ -23,7 +23,13 @@ public class PreviewActivity extends Activity {
         {"cut", "Giảm 50%", "Set len 05 - Remarketing", "Giá 198k · 2 " + unit}, {"scale", "Tăng 20%", "Áo len cổ lọ - Broad", "Giá 0,7× mục tiêu · 4 " + unit}, {"scale", "Tăng 20%", "Chân váy 11", "Giá 0,6× mục tiêu · 3 " + unit}};
     JSONArray l = new JSONArray();
     for (int i = 0; i < n; i++) l.put(new JSONObject().put("k", "k" + i).put("t", a[i][0]).put("a", a[i][1]).put("n", a[i][2]).put("s", a[i][3]));
-    return new JSONObject().put("day", Ads.day(0)).put("unit", unit).put("tasks", l).put("count", n).put("watch", 0).put("pct", pct).put("exp", 92).put("best", new JSONObject().put("n", "Áo len cổ lọ - Broad"));
+    return new JSONObject().put("day", Ads.day(0)).put("unit", unit).put("tasks", l).put("count", n).put("watch", 0).put("pct", pct).put("exp", 97).put("tiles", new JSONArray(n == 0 ? "[0,0,0,2]" : "[1,0,0,9]")).put("waste", n == 0 ? 0 : 38000).put("spend", "1.064.991đ").put("budgetText", "960k").put("best", new JSONObject().put("n", "Áo len cổ lọ - Broad").put("r", 4).put("c", 62000)).put("kpi", kpi());
+  }
+  private static JSONArray kpi() throws Exception {
+    JSONArray l = new JSONArray();
+    for (String[] x : new String[][]{{"Lượt mua", "8", "TB 10,1/ngày", ""}, {"CPR", "133.124đ", "▲ 23% · MT 108k", "warn"}, {"CTR link", "1,89%", "7N: 1,97%", ""}, {"CPM", "28k", "7N: 26k", ""}, {"Click → Mua", "1,12%", "715 click", ""}, {"Doanh thu từ QC", "3,89tr", "ROAS 3,7", ""}})
+      l.put(new JSONObject().put("l", x[0]).put("v", x[1]).put("s", x[2]).put("c", x[3]));
+    return l;
   }
   private LinearLayout page;
 
@@ -36,7 +42,7 @@ public class PreviewActivity extends Activity {
       int bw = 110, bh = 90;
       for (int[] z : AdsWidget.SIZES) if (z[0] <= w && z[1] <= h && z[0] * z[1] >= bw * bh) { bw = z[0]; bh = z[1]; }
       FrameLayout f = new FrameLayout(this);
-      View v = AdsWidget.build(this, (String) x[0], (JSONObject) x[1], (JSONObject) x[4], bw, bh, 1, x.length > 5 ? (int) x[5] : 0, false).apply(this, f);
+      View v = AdsWidget.build(this, (String) x[0], (JSONObject) x[1], (JSONObject) x[4], bw, bh, 1, false).apply(this, f);
       f.addView(v);
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Math.round(w * k), Math.round(h * k));
       p.setMarginEnd(24);
@@ -59,19 +65,20 @@ public class PreviewActivity extends Activity {
     page.setPadding(30, 90, 30, 30);
     page.setBackgroundColor(0xFF7A8AA0);
     try {
-      JSONObject sl = todo(5, "đơn", 78), one = todo(1, "đơn", 78), calm = todo(0, "đơn", 64), gm = todo(3, "mess", 91), none = new JSONObject();
+      JSONObject sl = todo(5, "đơn", 111), one = todo(1, "đơn", 78), calm = todo(0, "đơn", 64), gm = todo(3, "mess", 91), none = new JSONObject();
       JSONObject d = demo(8, 1024000, 3890000, null);
+      d = demo(8, 1064991, 3890000, null);
       if (getIntent().getIntExtra("page", 0) == 0) {
         row(new Object[]{"SL", d, 350, 162, sl});
-        row(new Object[]{"SL", d, 350, 162, sl, 2});
-        row(new Object[]{"SL", d, 350, 300, sl});
-        row(new Object[]{"SL", d, 165, 162, one}, new Object[]{"SL", d, 165, 162, calm});
+        row(new Object[]{"SL", d, 350, 240, sl});
+        row(new Object[]{"SL", d, 350, 305, sl});
       } else {
         row(new Object[]{"SL", d, 110, 95, sl}, new Object[]{"SL", d, 220, 162, sl});
-        row(new Object[]{"SL", d, 350, 95, sl});
-        row(new Object[]{"SL", d, 350, 162, calm});
-        row(new Object[]{"GM", demo(12, 310000, 0, null), 165, 250, gm}, new Object[]{"SL", d, 165, 162, none});
-        row(new Object[]{"GD", demo(0, 180000, 0, "Token hết hạn, mở app để đổi"), 165, 162, none}, new Object[]{"SL", none, 165, 162, none});
+        row(new Object[]{"SL", d, 260, 95, sl});
+        row(new Object[]{"SL", d, 260, 158, calm});
+        row(new Object[]{"SL", d, 350, 162, none});
+        row(new Object[]{"GD", demo(0, 180000, 0, "Token hết hạn, mở app để đổi"), 350, 162, none});
+        row(new Object[]{"SL", none, 165, 162, none}, new Object[]{"GM", demo(12, 310000, 0, null), 165, 162, gm});
       }
       String[] nt = SyncJob.fresh(sl, new java.util.HashSet<>(java.util.Arrays.asList("k1")));
       Log.i("ADSTEST", "thông báo: " + nt[0] + " | " + nt[1].replace("\n", " / ") + " | mở: " + nt[3]);

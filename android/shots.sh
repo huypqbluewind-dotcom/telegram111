@@ -1,7 +1,7 @@
 # Chụp widget với số giả trên máy ảo. Không mở app web, không gọi Meta.
 mkdir -p shots; P=vn.adsoptimizer.app
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-for n in no yes; do
+for n in yes; do
   adb shell cmd uimode night $n; sleep 2
   for g in 0 1; do
     adb shell am force-stop $P; adb shell am start -W -n $P/.PreviewActivity --ei page $g; sleep 3
@@ -18,6 +18,6 @@ adb logcat -d -s ADSTEST AndroidRuntime:E chromium:E > shots/log.txt
 cat shots/log.txt
 # In ảnh ghép (số giả) ra nhật ký để xem lại được
 sudo apt-get install -y -qq imagemagick >/dev/null 2>&1
-montage shots/w_no_0.png shots/w_no_1.png shots/w_yes_0.png shots/w_yes_1.png shots/pick.png -tile 5x1 -geometry 620x+6+0 -quality 72 shots/all.jpg
+montage shots/w_yes_0.png shots/w_yes_1.png shots/pick.png -tile 3x1 -geometry 800x+6+0 -quality 72 shots/all.jpg
 base64 -w 800 shots/all.jpg | sed 's/^/SHOT:/'
 exit 0

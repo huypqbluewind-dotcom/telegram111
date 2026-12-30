@@ -263,6 +263,7 @@ final class Ads {
     return f;
   }
 
+  static String full(long v) { return new DecimalFormat("#,##0", new DecimalFormatSymbols(new Locale("vi", "VN"))).format(v) + "đ"; }
   static String num(double v) { return new DecimalFormat("#,##0.#", new DecimalFormatSymbols(new Locale("vi", "VN"))).format(v); }
   static String money(double v) { return v >= 999.5e6 ? num(v / 1e9) + " tỷ" : v >= 999500 ? num(v / 1e6) + "tr" : Math.round(v / 1000) + "k"; }
 }
