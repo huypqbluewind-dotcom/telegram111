@@ -18,6 +18,13 @@ public class PreviewActivity extends Activity {
     JSONObject j = new JSONObject().put("at", System.currentTimeMillis()).put("days", d);
     return err == null ? j : j.put("err", err);
   }
+  private static JSONObject todo(int n, String unit, int pct) throws Exception {
+    String[][] a = {{"kill", "Tắt", "281226_LINGS_CVS_HUYPQ_AOKHOAC02", "240k · chưa có " + unit}, {"kill", "Tắt", "Váy đỏ - Broad 25-45", "3 ngày: 210k · 3 " + unit},
+        {"cut", "Giảm 50%", "Set len 05 - Remarketing", "Giá 198k · 2 " + unit}, {"scale", "Tăng 20%", "Áo len cổ lọ - Broad", "Giá 0,7× mục tiêu · 4 " + unit}, {"scale", "Tăng 20%", "Chân váy 11", "Giá 0,6× mục tiêu · 3 " + unit}};
+    JSONArray l = new JSONArray();
+    for (int i = 0; i < n; i++) l.put(new JSONObject().put("k", "k" + i).put("t", a[i][0]).put("a", a[i][1]).put("n", a[i][2]).put("s", a[i][3]));
+    return new JSONObject().put("day", Ads.day(0)).put("unit", unit).put("tasks", l).put("count", n).put("watch", 0).put("pct", pct).put("exp", 92).put("best", new JSONObject().put("n", "Áo len cổ lọ - Broad"));
+  }
   private LinearLayout page;
 
   private void row(Object[]... cells) {
@@ -26,9 +33,10 @@ public class PreviewActivity extends Activity {
     q.setPadding(0, 0, 0, 24);
     for (Object[] x : cells) {
       int w = (int) x[2], h = (int) x[3];
-      float bw = w >= 250 ? 250 : 110, bh = h >= 250 && w >= 250 ? 250 : h >= 230 && w < 250 ? 230 : h >= 150 ? 150 : 90;
+      int bw = 110, bh = 90;
+      for (int[] z : AdsWidget.SIZES) if (z[0] <= w && z[1] <= h && z[0] * z[1] >= bw * bh) { bw = z[0]; bh = z[1]; }
       FrameLayout f = new FrameLayout(this);
-      View v = AdsWidget.build(this, (String) x[0], (JSONObject) x[1], bw, bh, 1, false).apply(this, f);
+      View v = AdsWidget.build(this, (String) x[0], (JSONObject) x[1], (JSONObject) x[4], bw, bh, 1, x.length > 5 ? (int) x[5] : 0, false).apply(this, f);
       f.addView(v);
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Math.round(w * k), Math.round(h * k));
       p.setMarginEnd(24);
@@ -44,17 +52,25 @@ public class PreviewActivity extends Activity {
     page.setPadding(30, 90, 30, 30);
     page.setBackgroundColor(0xFF7A8AA0);
     try {
+      JSONObject sl = todo(5, "đơn", 78), one = todo(1, "đơn", 78), calm = todo(0, "đơn", 64), gm = todo(3, "mess", 91), none = new JSONObject();
+      JSONObject d = demo(8, 1024000, 3890000, null);
       if (getIntent().getIntExtra("page", 0) == 0) {
-        row(new Object[]{"SL", demo(9, 520000, 3500000, null), 110, 110}, new Object[]{"SL", demo(9, 990000, 3500000, null), 165, 170});
-        row(new Object[]{"SL", demo(9, 520000, 3500000, null), 340, 170});
-        row(new Object[]{"GM", demo(12, 610000, 0, null), 165, 250}, new Object[]{"GD", demo(0, 180000, 0, null), 165, 170});
+        row(new Object[]{"SL", d, 350, 162, sl});
+        row(new Object[]{"SL", d, 350, 162, sl, 2});
+        row(new Object[]{"SL", d, 350, 300, sl});
+        row(new Object[]{"SL", d, 165, 162, one}, new Object[]{"SL", d, 165, 162, calm});
       } else {
-        row(new Object[]{"SL", new JSONObject(), 110, 110}, new Object[]{"SL", new JSONObject().put("err", "Mở app để kết nối"), 165, 170});
-        row(new Object[]{"GD", demo(1240, 161200000, 0, "Token hết hạn, mở app để đổi"), 340, 110});
-        row(new Object[]{"SL", demo(126, 9100000, 49000000, null), 340, 260});
+        row(new Object[]{"SL", d, 110, 95, sl}, new Object[]{"SL", d, 220, 162, sl});
+        row(new Object[]{"SL", d, 350, 95, sl});
+        row(new Object[]{"SL", d, 350, 162, calm});
+        row(new Object[]{"GM", demo(12, 310000, 0, null), 165, 250, gm}, new Object[]{"SL", d, 165, 162, none});
+        row(new Object[]{"GD", demo(0, 180000, 0, "Token hết hạn, mở app để đổi"), 165, 162, none}, new Object[]{"SL", none, 165, 162, none});
       }
+      String[] nt = SyncJob.fresh(sl, new java.util.HashSet<>(java.util.Arrays.asList("k1")));
+      Log.i("ADSTEST", "thông báo: " + nt[0] + " | " + nt[1].replace("\n", " / ") + " | mở: " + nt[3]);
+      Log.i("ADSTEST", "đã báo hết: " + (SyncJob.fresh(one, new java.util.HashSet<>(java.util.Arrays.asList("k0"))) == null));
       for (long[] t : new long[][]{{0, 100000}, {0, 150000}, {1, 140000}, {2, 260000}, {9, 640000}}) {
-        String[] a = SyncJob.check(Ads.fig(new JSONObject(), "SL", demo(t[0], t[1], 0, null)), "đơn");
+        String[] a = SyncJob.check(Ads.fig(new JSONObject(), "SL", demo(t[0], t[1], 0, null), none), "đơn");
         Log.i("ADSTEST", t[0] + " đơn, chi " + t[1] + " => " + (a == null ? "không báo" : a[1] + " | " + a[2]));
       }
       for (String n : new String[]{"Gomie 1", "GD_New_TKQC_01", "Seleen.me", "TT 2", "AI x", "Khac"}) Log.i("ADSTEST", n + " => " + Ads.project(n, null));

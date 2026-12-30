@@ -899,6 +899,7 @@ let recSort = 'priority'; // 'priority' | 'spend' | 'cpr'
 let autoRefreshInterval = 0;   // minutes; 0 = off (loaded from LS on boot)
 let autoRefreshTimer = null;
 let activeQdPreset = null;     // which quick-date preset is selected
+const WIDGET_RUN = (location.hash.match(/^#widget=([A-Z,]+)$/) || [])[1] || '';   // app Android chạy ngầm trang này để lấy việc cần làm cho widget
 let D = null;                 // dữ liệu đã chuẩn hoá
 let RECS = [], OKS = [];
 let selected = new Set();
@@ -2154,8 +2155,8 @@ function computeAccAlerts() {
   ACC_ALERTS = out;
   // báo 1 lần khi có cảnh báo MỚI (nhớ lại để không báo lặp mỗi lần làm mới)
   const seen = LS.get('ao_alerted', {}) || {}, fresh = out.filter(a => !seen[a.key]);
-  const keep = {}; out.forEach(a => { keep[a.key] = 1; }); LS.set('ao_alerted', keep);
-  if (fresh.length && !demoMode) {
+  const keep = {}; out.forEach(a => { keep[a.key] = 1; }); if (!WIDGET_RUN) LS.set('ao_alerted', keep);
+  if (fresh.length && !demoMode && !WIDGET_RUN) {
     const msg = '⚠️ Tài khoản quảng cáo có vấn đề:\n' + fresh.map(a => '• ' + a.name + ': ' + a.text).join('\n');
     try { const tg = window.Telegram && window.Telegram.WebApp; if (tg && tg.showAlert) tg.showAlert(msg); else toast(msg, 'err', 8000); } catch (e) { toast(msg, 'err', 8000); }
   }
@@ -5463,13 +5464,82 @@ const DEMO = (() => {
 
 // Tá»± Ä‘á»™ng táº£i dá»¯ liá»‡u khi náº¡p trang
 // Khởi động auto-refresh từ setting đã lưu (mặc định 5 phút nếu chưa cài)
-const _savedAR = LS.get('ao_autoRefresh', 5);
-setAutoRefresh(_savedAR, true); // silent=true, không toast khi khởi động
+// =====================================================================
+//  WIDGET ANDROID: widget dùng đúng đề xuất của tab Việc cần làm
+// =====================================================================
+const AO_WIDGET = {
+  act(a) {
+    if (a.kind === 'pause') return 'Tắt';
+    if (a.kind === 'activate') return 'Bật';
+    if (a.kind === 'duplicate') return 'Nhân bản';
+    return (a.to > a.from ? 'Tăng ' : 'Giảm ') + Math.abs(Math.round((a.to / a.from - 1) * 100)) + '%';
+  },
+  // Số liệu + việc cần làm hôm nay của một dự án. null = chưa có dữ liệu mới của hôm nay.
+  snapshot(p) {
+    if (!D || D.demo || !D.days || D.days[0] !== vnDay(0)) return null;
+    const accs = D.accounts.filter(a => a.project === p);
+    if (!accs.length || !accs.every(a => (D.accFetched || {})[a.id])) return null;
+    const keep = [currentProject, focusDay];
+    try {
+      currentProject = p; focusDay = 'today'; runEngine();
+      const u = isMess(p) ? 'mess' : isSales(p) ? 'đơn' : 'lead';
+      const tidy = t => String(t || '').replace(/^0 (KQ|mess)$/i, 'chưa có ' + u).replace(/([·]\s*)0 (KQ|mess)\b/gi, '$1chưa có ' + u).replace(/\bKQ\b/g, u).replace(/^CPR /, 'Giá ').replace(/^TB /, '3 ngày: ').replace(/\bkết quả\b/g, u);
+      const log = (LS.get('ao_log', []) || []).filter(e => !e.undone && Date.now() - e.ts < 3 * 3600e3);
+      const open = RECS.filter(r => !r.snoozed && !doneMap[r.key] && !log.some(e => r.action && String(e.eid) === String(r.action.id)));
+      const todo = open.filter(r => r.action && r.type !== 'watch');
+      const best = Object.values(D.adsets).filter(a => a.project === p).map(a => ({ n: a.name, m: agg(D.ins.adset[a.id], [D.days[0]]) })).filter(x => x.m.r > 0).sort((a, b) => a.m.cpr - b.m.cpr)[0];
+      const m = projAgg(p, [D.days[0]]), b = scopeBudget();
+      return {
+        at: Math.min(...accs.map(a => D.accFetched[a.id])), day: D.days[0], unit: u, ref: targetFor(p).v || 0, target: !targetFor(p).auto,
+        days: D.days.slice(0, 8).reverse().map(d => { const x = projAgg(p, [d]); return { d, s: Math.round(x.s), n: Math.round(x.r), v: Math.round(x.rv || 0) }; }),
+        budget: Math.round(b), pct: b ? Math.round(m.s / b * 100) : -1, exp: Math.round(expectedFrac() * 100),
+        count: todo.length, watch: open.length - todo.length, best: best ? { n: best.n, r: best.m.r, c: Math.round(best.m.cpr) } : null,
+        tasks: todo.slice(0, 12).map(r => ({ k: r.key, t: r.type, a: AO_WIDGET.act(r.action), n: r.ent.name, s: tidy(r.badge) + (r.type === 'scale' && r.t.r ? ' · ' + r.t.r + ' ' + u : '') }))
+      };
+    } finally { currentProject = keep[0]; focusDay = keep[1]; if (focusDay) runEngine(); }
+  },
+  // Chạy ngầm: tải lần lượt từng dự án rồi trả kết quả cho app. Không ghi đè dự án đang chọn.
+  async run(list) {
+    const out = {}, wait = async (f, ms) => { const end = Date.now() + ms; while (f() && Date.now() < end) await new Promise(res => setTimeout(res, 250)); };
+    focusDay = 'today'; projVis = {};
+    await bootFromCache();
+    for (const p of list) {
+      currentProject = p; lastError = '';
+      try {
+        await fetchAll(true);
+        await wait(() => adLoading || teamLoading, 60e3);
+        const at = D && D.accFetched ? D.accounts.filter(a => a.project === p).map(a => D.accFetched[a.id] || 0) : [];
+        if (lastError || !at.length || Math.min(...at) < Date.now() - 10 * 60e3) out[p] = { err: lastError || 'chưa tải được' };
+        else out[p] = AO_WIDGET.snapshot(p) || { err: 'chưa có dữ liệu' };
+      } catch (e) { out[p] = { err: e.message || String(e) }; }
+    }
+    try { AdsApp.done(JSON.stringify(out)); } catch (e) { window.__widgetOut = out; }
+  },
+  // Chạm một việc trên widget: mở đúng dự án và hiện bảng xác nhận. Không bao giờ tự gửi lệnh.
+  async open(p, key) {
+    closeSheet();
+    const btn = document.querySelector('#projSeg button[data-proj="' + p + '"]');
+    if (currentProject !== p && btn) btn.click();
+    if (currentProject !== p) { currentProject = p; LS.set('ao_project', p); }
+    focusDay = 'today'; switchTab('todo'); renderAll();
+    if (!key) return;
+    const find = () => RECS.find(r => r.key === key && r.action && !doneMap[r.key]);
+    const end = Date.now() + 45e3; let calm = 0;
+    while (!find() && Date.now() < end && calm < 8) { calm = isFetching || adLoading || !D ? 0 : calm + 1; await new Promise(res => setTimeout(res, 250)); }
+    const r = currentProject === p ? find() : null;
+    if (!r) { if (currentProject === p) toast('Việc này không còn trong danh sách nữa', 'info', 4000); return; }
+    const c = S.confirm; S.confirm = true;
+    try { confirmActions([recItem(r)]); } finally { S.confirm = c; }
+  }
+};
+window.AO_WIDGET = AO_WIDGET;
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => { bootFromCache().then(fetchAll); });
-} else {
-  bootFromCache().then(fetchAll);
+if (WIDGET_RUN) AO_WIDGET.run(WIDGET_RUN.split(',').filter(p => META_PROJ.includes(p)));
+else {
+  // Khởi động auto-refresh từ setting đã lưu (mặc định 5 phút nếu chưa cài)
+  setAutoRefresh(LS.get('ao_autoRefresh', 5), true); // silent=true, không toast khi khởi động
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { bootFromCache().then(fetchAll); });
+  else bootFromCache().then(fetchAll);
 }
 </script>
 <script type="text/plain" id="pbiSrc">

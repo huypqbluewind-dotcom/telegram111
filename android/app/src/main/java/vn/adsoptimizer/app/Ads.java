@@ -54,6 +54,21 @@ final class Ads {
     try { return new JSONObject(prefs(c).getString("d_" + p, "{}")); } catch (Exception e) { return new JSONObject(); }
   }
 
+  /** Việc cần làm do app web tính (AO_WIDGET.snapshot). Rỗng khi chưa có hoặc là của hôm trước. */
+  static JSONObject todo(Context c, String p) {
+    try {
+      JSONObject t = new JSONObject(prefs(c).getString("t_" + p, "{}"));
+      return t.optString("day").equals(day(0)) ? t : new JSONObject();
+    } catch (Exception e) { return new JSONObject(); }
+  }
+  /** Lưu kết quả từ app web: cả việc cần làm lẫn số liệu, để widget và app luôn cùng một số. */
+  static boolean saveWeb(Context c, String p, JSONObject t) {
+    if (t == null || !t.has("tasks") || !t.has("days")) return false;
+    try { save(c, p, new JSONObject().put("at", t.optLong("at")).put("days", t.getJSONArray("days"))); } catch (Exception e) { return false; }
+    prefs(c).edit().putString("t_" + p, t.toString()).apply();
+    return true;
+  }
+
   static String day(int ago) {
     SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
     f.setTimeZone(TimeZone.getTimeZone("GMT+7"));
@@ -216,7 +231,7 @@ final class Ads {
     String[] ds = new String[0];
   }
 
-  static Fig fig(JSONObject cfg, String p, JSONObject data) {
+  static Fig fig(JSONObject cfg, String p, JSONObject data, JSONObject todo) {
     Fig f = new Fig();
     JSONArray days = data.optJSONArray("days");
     if (days == null || days.length() == 0) return f;
@@ -243,6 +258,7 @@ final class Ads {
     double set = tg == null ? 0 : tg.optDouble(p, 0);
     f.target = set > 0;
     f.ref = f.target ? set : n >= 3 ? s / n : 0;
+    if (todo.optDouble("ref", 0) > 0) { f.ref = todo.optDouble("ref"); f.target = todo.optBoolean("target"); }
     return f;
   }
 

@@ -7,11 +7,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Typeface;
-import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,25 +14,31 @@ import android.util.SizeF;
 import android.view.View;
 import android.widget.RemoteViews;
 import java.text.SimpleDateFormat;
-import java.util.Calendar;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class AdsWidget extends AppWidgetProvider {
-  private static final String REFRESH = "vn.adsoptimizer.app.REFRESH";
-  private static final float[][] SIZES = {{110, 90}, {110, 150}, {110, 230}, {250, 90}, {250, 150}, {250, 250}};
+  private static final String REFRESH = "vn.adsoptimizer.app.REFRESH", NEXT = "vn.adsoptimizer.app.NEXT";
+  static final int[][] SIZES = {{110, 90}, {110, 155}, {110, 230}, {250, 90}, {250, 155}, {250, 190}, {250, 270}, {250, 320}, {250, 365}};
 
   @Override public void onDisabled(Context c) { SyncJob.cancel(c); }
   @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { SyncJob.schedule(c); for (int id : ids) draw(c, m, id, false); }
   @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle o) { draw(c, m, id, false); }
-  @Override public void onDeleted(Context c, int[] ids) { for (int id : ids) Ads.prefs(c).edit().remove("w_" + id).apply(); }
+  @Override public void onDeleted(Context c, int[] ids) { for (int id : ids) Ads.prefs(c).edit().remove("w_" + id).remove("i_" + id).apply(); }
 
   @Override public void onReceive(Context c, Intent i) {
+    if (NEXT.equals(i.getAction())) {
+      int id = i.getIntExtra("id", 0);
+      Ads.prefs(c).edit().putInt("i_" + id, Ads.prefs(c).getInt("i_" + id, 0) + 1).apply();
+      draw(c, AppWidgetManager.getInstance(c), id, false);
+      return;
+    }
     if (!REFRESH.equals(i.getAction())) { super.onReceive(c, i); return; }
     int id = i.getIntExtra("id", 0);
     if (project(c, id) == null) return;
@@ -57,73 +58,113 @@ public class AdsWidget extends AppWidgetProvider {
   static void draw(Context c, AppWidgetManager m, int id, boolean busy) {
     String p = project(c, id);
     if (p == null) return;
-    JSONObject d = Ads.data(c, p);
+    JSONObject d = Ads.data(c, p), t = Ads.todo(c, p);
+    int at = Ads.prefs(c).getInt("i_" + id, 0);
     RemoteViews v;
     if (Build.VERSION.SDK_INT >= 31) {
       Map<SizeF, RemoteViews> all = new LinkedHashMap<>();
-      for (float[] s : SIZES) all.put(new SizeF(s[0], s[1]), build(c, p, d, s[0], s[1], id, busy));
+      for (int[] s : SIZES) all.put(new SizeF(s[0], s[1]), build(c, p, d, t, s[0], s[1], id, at, busy));
       v = new RemoteViews(all);
     } else {
       Bundle o = m.getAppWidgetOptions(id);
-      v = build(c, p, d, o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 150), o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 150), id, busy);
+      v = build(c, p, d, t, o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250), o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 155), id, at, busy);
     }
     m.updateAppWidget(id, v);
   }
 
-  /** w, h: cỡ nhỏ nhất (dp) mà bố cục này phải vừa. */
-  static RemoteViews build(Context c, String p, JSONObject d, float w, float h, int id, boolean busy) {
+  /** w, h: cỡ nhỏ nhất (dp) mà bố cục này phải vừa. Đủ cao và rộng: danh sách việc; còn lại: một việc gấp nhất. */
+  static RemoteViews build(Context c, String p, JSONObject d, JSONObject t, int w, int h, int id, int at, boolean busy) {
     JSONObject cfg = Ads.cfg(c);
-    Ads.Fig f = Ads.fig(cfg, p, d);
-    String unit = Ads.unit(cfg, p), err = d.optString("err");
-    boolean wide = w >= 250, row = wide && h < 250, low = h < 150;
-    RemoteViews v = new RemoteViews(c.getPackageName(), row ? R.layout.w_row : R.layout.w_col);
-    String when = !f.ok ? "" : f.today ? (wide ? " hôm nay" : "") : " " + f.day.substring(8) + "/" + f.day.substring(5, 7);
-    long at = d.optLong("at");
-    v.setTextViewText(R.id.name, busy ? "Đang tải…" : Ads.name(p) + when + (wide && at > 0 ? " · " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(at)) : ""));
+    Ads.Fig f = Ads.fig(cfg, p, d, t);
+    JSONArray tasks = t.optJSONArray("tasks");
+    int n = tasks == null ? 0 : tasks.length(), total = Math.max(n, t.optInt("count"));
+    String unit = t.optString("unit", Ads.unit(cfg, p)), err = d.optString("err");
+    boolean wide = w >= 250, list = wide && h >= 270 && n > 1, btns = h >= 155, roomy = !wide && h >= 230 || wide && h >= 190;
+    RemoteViews v = new RemoteViews(c.getPackageName(), list ? R.layout.w_list : R.layout.w_task);
 
-    if (!f.ok) {
-      v.setTextViewText(R.id.hero, err.isEmpty() ? "Đang tải" : "Chưa có số");
-      v.setTextViewTextSize(R.id.hero, 2, 18);
-      v.setTextViewText(R.id.spend, err);
-      show(v, R.id.cost, false);
-      show(v, R.id.verdict, false);
-      show(v, R.id.chart, false);
+    long time = d.optLong("at");
+    v.setTextViewText(R.id.name, busy ? "Đang tải…" : Ads.name(p) + (wide && time > 0 ? " · " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(time)) : ""));
+    int i = n > 0 ? at % n : 0;
+    v.setTextViewText(R.id.count, !list && n > 1 ? (i + 1) + "/" + n : "");
+
+    // Dòng số: kết quả, giá so với mục tiêu, ngân sách đã tiêu
+    int pc = f.ok && f.n > 0 && f.ref > 0 ? (int) Math.round((f.cost / f.ref - 1) * 100) : 0;
+    String figs = !err.isEmpty() ? err : !f.ok ? "" : Ads.num(f.n) + " " + unit + " · " + (f.n > 0 ? Ads.money(f.cost) + "/" + unit + (Math.abs(pc) < 5 || !wide ? "" : (pc > 0 ? ", đắt hơn " : ", rẻ hơn ") + Math.abs(pc) + "%") : "chi " + Ads.money(f.s));
+    int used = t.optInt("pct", -1);
+    boolean purchase = Ads.event(cfg, p).equals("purchase") && f.v > 0 && f.s > 0;
+    String money = !f.ok || !err.isEmpty() ? "" : used >= 0 ? (wide ? "Chi " + Ads.money(f.s) + " · " : "") + "ngân sách " + used + "%" + (roomy && wide ? ", giờ này nên khoảng " + t.optInt("exp") + "%" : "") : "Chi " + Ads.money(f.s) + (purchase ? " · ROAS " + Ads.num((double) f.v / f.s) : "");
+    if (!wide && !money.isEmpty()) money = money.substring(0, 1).toUpperCase(new Locale("vi")) + money.substring(1);
+    boolean figsOn = !figs.isEmpty() && (list || wide && btns || roomy || !err.isEmpty() && btns), moneyOn = !money.isEmpty() && (list || roomy);
+    if (figsOn && !moneyOn && wide && used >= 0 && err.isEmpty()) figs += " · ngân sách " + used + "%";
+    v.setTextViewText(R.id.figs, figs);
+    v.setTextViewText(R.id.money, money);
+    show(v, R.id.figs, figsOn);
+    show(v, R.id.money, moneyOn);
+    tint(c, v, R.id.figs, !err.isEmpty() || pc >= 5 ? R.color.bad : pc <= -5 ? R.color.good : R.color.soft);
+    show(v, R.id.bar, moneyOn && used >= 0);
+    v.setProgressBar(R.id.bar, 100, Math.max(0, Math.min(100, used)), false);
+
+    if (list) {
+      v.setTextViewText(R.id.act, total + " việc cần làm");
+      v.removeAllViews(R.id.rows);
+      int fit = Math.min(n, h >= 365 ? 5 : h >= 320 ? 4 : 3);
+      for (int k = 0; k < fit; k++) {
+        JSONObject x = tasks.optJSONObject(k);
+        RemoteViews r = new RemoteViews(c.getPackageName(), R.layout.w_item);
+        r.setTextViewText(R.id.tag, x.optString("a"));
+        r.setInt(R.id.tag, "setBackgroundResource", x.optString("t").equals("kill") ? R.drawable.t_kill : x.optString("t").equals("cut") ? R.drawable.t_cut : R.drawable.t_scale);
+        tint(c, r, R.id.tag, tone(x));
+        r.setTextViewText(R.id.title, x.optString("n"));
+        r.setTextViewText(R.id.sub, x.optString("s"));
+        r.setOnClickPendingIntent(R.id.item, open(c, p, x.optString("k")));
+        v.addView(R.id.rows, r);
+      }
     } else {
-      boolean has = f.n > 0, said = has && f.ref > 0;
-      int pc = said ? (int) Math.round((f.cost / f.ref - 1) * 100) : 0;
-      String base = f.target ? "mục tiêu" : "TB 7 ngày";
-      v.setTextViewText(R.id.hero, Ads.num(f.n) + " " + unit);
-      v.setTextViewTextSize(R.id.hero, 2, low ? 24 : !wide && f.n > 999 ? 22 : 30);
-      // Cỡ thấp chỉ đủ một dòng dưới số chính: lỗi được ưu tiên, còn lại là giá kèm màu đắt/rẻ
-      v.setTextViewText(R.id.cost, low && !err.isEmpty() ? err : has ? Ads.money(f.cost) + "/" + unit : "Chi " + Ads.money(f.s));
-      String verdict = !err.isEmpty() ? err : !said ? "" : Math.abs(pc) < 5 ? "sát " + base : (pc > 0 ? "đắt" : "rẻ") + " hơn " + Math.abs(pc) + "%" + (wide ? " so với " + base : "");
-      v.setTextViewText(R.id.verdict, verdict);
-      show(v, R.id.verdict, !low && !verdict.isEmpty());
-      int tone = !err.isEmpty() || pc >= 5 ? R.color.bad : pc <= -5 ? R.color.good : 0;
-      tint(c, v, R.id.verdict, tone == 0 ? R.color.soft : tone);
-      tint(c, v, R.id.cost, low && tone != 0 ? tone : R.color.ink);
-      String more = Ads.event(cfg, p).equals("purchase") ? (f.v > 0 && f.s > 0 ? "ROAS " + Ads.num((double) f.v / f.s) : "") : f.avgN > 0 ? "TB " + Ads.num(f.avgN) + "/ngày" : "";
-      String spend = !has ? more : "Chi " + Ads.money(f.s) + (more.isEmpty() ? "" : " · " + more);
-      v.setTextViewText(R.id.spend, spend);
-      show(v, R.id.spend, !low && !spend.isEmpty());
-      boolean chart = row || h >= 230;
-      show(v, R.id.chart, chart);
-      if (chart) {
-        // Vẽ theo cỡ thường gặp trên máy, lớn hơn cỡ tối thiểu, để chữ không bị kéo giãn
-        int cw = Math.round(row ? (w + 60) / 2 - 10 : wide ? w + 60 : w + 25), ch = Math.round(row ? h - 40 : h - 155);
-        if (Build.VERSION.SDK_INT >= 31) v.setIcon(R.id.chart, "setImageIcon", Icon.createWithBitmap(bars(mode(c, false), f, cw, ch)), Icon.createWithBitmap(bars(mode(c, true), f, cw, ch)));
-        else v.setImageViewBitmap(R.id.chart, bars(c, f, cw, ch));
+      JSONObject x = n > 0 ? tasks.optJSONObject(i) : null;
+      String act, title, why = "";
+      int color = R.color.ink;
+      if (x != null) {
+        act = x.optString("a"); title = x.optString("n"); why = x.optString("s"); color = tone(x);
+      } else if (tasks != null) {
+        JSONObject best = t.optJSONObject("best");
+        int watch = t.optInt("watch");
+        act = "Đang ổn"; color = R.color.good;
+        title = watch > 0 ? watch + " mục cần theo dõi" : "Chưa có việc phải xử lý";
+        if (best != null) why = "Tốt nhất: " + best.optString("n");
+      } else if (f.ok) {
+        act = Ads.num(f.n) + " " + unit; title = f.n > 0 ? Ads.money(f.cost) + "/" + unit : "Chi " + Ads.money(f.s); why = busy || err.isEmpty() ? "Đang tính việc cần làm" : "";
+      } else {
+        act = err.isEmpty() ? "Đang tải" : "Chưa có số"; title = err;
+      }
+      // Rộng: lý do nằm cạnh hành động. Hẹp: nằm dòng dưới, nếu đủ cao.
+      boolean beside = wide && x != null;
+      v.setTextViewText(R.id.act, act);
+      tint(c, v, R.id.act, color);
+      v.setTextViewText(R.id.why, beside ? why : "");
+      v.setTextViewText(R.id.title, title);
+      v.setTextViewText(R.id.sub, why);
+      show(v, R.id.sub, !beside && !why.isEmpty() && btns);
+      show(v, R.id.btns, btns && x != null);
+      show(v, R.id.next, n > 1);
+      if (x != null) {
+        v.setOnClickPendingIntent(R.id.go, open(c, p, x.optString("k")));
+        v.setOnClickPendingIntent(R.id.next, send(c, NEXT, id));
       }
     }
-    v.setOnClickPendingIntent(android.R.id.background, open(c, p));
-    v.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(c, id, new Intent(c, AdsWidget.class).setAction(REFRESH).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+    v.setOnClickPendingIntent(android.R.id.background, open(c, p, ""));
+    v.setOnClickPendingIntent(R.id.refresh, send(c, REFRESH, id));
     return v;
   }
+  private static int tone(JSONObject x) { return x.optString("t").equals("kill") ? R.color.bad : x.optString("t").equals("cut") ? R.color.warn : R.color.good; }
+  private static PendingIntent send(Context c, String action, int id) {
+    return PendingIntent.getBroadcast(c, id, new Intent(c, AdsWidget.class).setAction(action).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+  }
 
-  /** Mở app ở Việc cần làm của dự án p. */
-  static PendingIntent open(Context c, String p) {
-    Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("adsopt:open/" + p)).putExtra("project", p).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    return PendingIntent.getActivity(c, p.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+  /** Mở app ở Việc cần làm của dự án p; có task thì hiện luôn bảng xác nhận việc đó. */
+  static PendingIntent open(Context c, String p, String task) {
+    Intent i = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(new Uri.Builder().scheme("adsopt").authority("open").appendPath(p).appendPath(task).build())
+        .putExtra("project", p).putExtra("task", task).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
   }
 
   private static void show(RemoteViews v, int id, boolean on) { v.setViewVisibility(id, on ? View.VISIBLE : View.GONE); }
@@ -135,38 +176,5 @@ public class AdsWidget extends AppWidgetProvider {
   private static void tint(Context c, RemoteViews v, int id, int color) {
     if (Build.VERSION.SDK_INT >= 31) v.setColorInt(id, "setTextColor", mode(c, false).getColor(color), mode(c, true).getColor(color));
     else v.setTextColor(id, c.getColor(color));
-  }
-
-  /** 7 cột: số ở trên, thứ ở dưới, hôm nay đậm màu. */
-  private static Bitmap bars(Context c, Ads.Fig f, int wdp, int hdp) {
-    float k = Math.min(3f, c.getResources().getDisplayMetrics().density);
-    int W = Math.max(1, Math.round(wdp * k)), H = Math.max(1, Math.round(hdp * k)), cols = f.ns.length;
-    Bitmap b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
-    Canvas g = new Canvas(b);
-    long top = 1;
-    for (long n : f.ns) top = Math.max(top, n);
-    float gap = 5 * k, bw = (W - gap * (cols - 1)) / cols, line = 14 * k, foot = hdp < 80 ? 0 : line, room = Math.max(4 * k, H - line - foot);
-    Paint t = new Paint(Paint.ANTI_ALIAS_FLAG), r = new Paint(Paint.ANTI_ALIAS_FLAG);
-    t.setTextAlign(Paint.Align.CENTER);
-    String[] wd = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
-    for (int i = 0; i < cols; i++) {
-      boolean now = i == cols - 1;
-      float x = i * (bw + gap), bh = Math.max(3 * k, room * f.ns[i] / top), y = line + room - bh;
-      r.setColor(c.getColor(now ? R.color.accent : R.color.bar));
-      g.drawRoundRect(x, y, x + bw, line + room, 4 * k, 4 * k, r);
-      t.setTypeface(now ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-      t.setColor(c.getColor(now ? R.color.ink : R.color.soft));
-      t.setTextSize(11 * k);
-      String s = String.valueOf(f.ns[i]);
-      while (t.measureText(s) > bw + (now ? 0 : gap - k) && t.getTextSize() > 7 * k) t.setTextSize(t.getTextSize() - k / 2);
-      g.drawText(s, x + bw / 2, y - 3 * k, t);
-      if (foot == 0) continue;
-      t.setTextSize(10 * k);
-      while (t.measureText("CN") > bw && t.getTextSize() > 7 * k) t.setTextSize(t.getTextSize() - k / 2);
-      Calendar q = Calendar.getInstance();
-      q.set(Integer.parseInt(f.ds[i].substring(0, 4)), Integer.parseInt(f.ds[i].substring(5, 7)) - 1, Integer.parseInt(f.ds[i].substring(8)), 12, 0);
-      g.drawText(wd[q.get(Calendar.DAY_OF_WEEK) - 1], x + bw / 2, H - 3 * k, t);
-    }
-    return b;
   }
 }
