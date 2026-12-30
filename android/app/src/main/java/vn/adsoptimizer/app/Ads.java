@@ -38,6 +38,14 @@ final class Ads {
     try { return new JSONObject(prefs(c).getString("cfg", "{}")); } catch (Exception e) { return new JSONObject(); }
   }
 
+  /** Dự án kế tiếp, chỉ xoay trong các dự án đang hiện trên thanh dự án của app. */
+  static String next(JSONObject cfg, String p) {
+    java.util.List<String> l = new java.util.ArrayList<>();
+    JSONArray vis = cfg.optJSONArray("vis");
+    for (int i = 0; vis != null && i < vis.length(); i++) if (java.util.Arrays.asList(KEYS).contains(vis.optString(i))) l.add(vis.optString(i));
+    if (l.isEmpty()) l = java.util.Arrays.asList(KEYS);
+    return l.get((l.indexOf(p) + 1) % l.size());
+  }
   static String event(JSONObject cfg, String p) {
     JSONObject ev = cfg.optJSONObject("ev");
     String d = p.equals("SL") ? "purchase" : p.equals("GM") ? "messages" : "complete_registration";

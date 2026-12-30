@@ -30,9 +30,19 @@ public class PickActivity extends Activity {
     l.setOrientation(LinearLayout.VERTICAL);
     l.setPadding(pad, pad, pad, pad);
     l.addView(text(ready ? "Widget hiện dự án nào?" : "Mở app một lần trước đã", 20, R.color.ink, pad / 3));
-    l.addView(text(ready ? "Thêm nhiều widget để xem nhiều dự án." : "Widget dùng token Meta đã lưu trong Ads Optimizer. Mở app, đợi hiện số, rồi quay lại đây.", 14, R.color.soft, pad));
+    l.addView(text(ready ? "Chọn màu nền, rồi chọn dự án hiện đầu tiên. Sau này chạm tên dự án trên widget để chuyển." : "Widget dùng token Meta đã lưu trong Ads Optimizer. Mở app, đợi hiện số, rồi quay lại đây.", 14, R.color.soft, pad));
     if (!ready) l.addView(button("Mở Ads Optimizer", () -> startActivity(new Intent(this, MainActivity.class))));
-    else for (String p : Ads.KEYS) l.addView(button(Ads.name(p), () -> choose(p)));
+    else {
+      boolean dark = AdsWidget.dark(this, id);
+      LinearLayout s = new LinearLayout(this);
+      s.setPadding(0, 0, 0, pad);
+      for (boolean d : new boolean[]{false, true}) {
+        Button b = button((d == dark ? "✓ " : "") + (d ? "Nền tối" : "Kính sáng"), () -> { Ads.prefs(this).edit().putString("s_" + id, d ? "dark" : "glass").apply(); show(); });
+        s.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+      }
+      l.addView(s);
+      for (String p : Ads.KEYS) l.addView(button(Ads.name(p), () -> choose(p)));
+    }
     ScrollView sv = new ScrollView(this);
     sv.setFitsSystemWindows(true);
     sv.addView(l);
@@ -58,7 +68,7 @@ public class PickActivity extends Activity {
     Ads.prefs(this).edit().putString("w_" + id, p).apply();
     AdsWidget.draw(this, AppWidgetManager.getInstance(this), id, false);
     SyncJob.schedule(this);
-    SyncJob.once(this);
+    SyncJob.once(this, 0);
     setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id));
     finish();
   }

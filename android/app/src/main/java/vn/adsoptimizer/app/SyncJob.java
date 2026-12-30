@@ -36,7 +36,7 @@ public class SyncJob extends JobService {
     JobScheduler s = c.getSystemService(JobScheduler.class);
     if (s.getPendingJob(LOOP) == null) s.schedule(job(c, LOOP).setPeriodic(30 * 60000L).setPersisted(true).build());
   }
-  static void once(Context c) { c.getSystemService(JobScheduler.class).schedule(job(c, ONCE).build()); }
+  static void once(Context c, long wait) { c.getSystemService(JobScheduler.class).schedule(job(c, ONCE).setMinimumLatency(wait).build()); }
   static void cancel(Context c) { c.getSystemService(JobScheduler.class).cancel(LOOP); }
 
   /** Tách ra để bản thử thay được bằng dữ liệu giả. */

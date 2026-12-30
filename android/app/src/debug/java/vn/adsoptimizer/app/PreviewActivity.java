@@ -31,6 +31,20 @@ public class PreviewActivity extends Activity {
       l.put(new JSONObject().put("l", x[0]).put("v", x[1]).put("s", x[2]).put("c", x[3]));
     return l;
   }
+  private boolean skin;
+  /** Hình nền giả nhiều mảng sáng tối, để xem chữ có đọc được trên nền kính không. */
+  private static final class Wall extends android.graphics.drawable.Drawable {
+    @Override public void draw(android.graphics.Canvas g) {
+      android.graphics.Paint q = new android.graphics.Paint(1);
+      g.drawColor(0xFF8C7C69);
+      int[] cs = {0xFF1B1B22, 0xFFE0A21B, 0xFF7FB3F0, 0xFFB3261E, 0xFFF4E3C0, 0xFF3A2C22, 0xFFA8977F};
+      java.util.Random r = new java.util.Random(4);
+      for (int i = 0; i < 90; i++) { q.setColor(cs[i % cs.length]); g.drawCircle(r.nextInt(1100), r.nextInt(2400), 30 + r.nextInt(110), q); }
+    }
+    @Override public void setAlpha(int a) {}
+    @Override public void setColorFilter(android.graphics.ColorFilter f) {}
+    @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
+  }
   private LinearLayout page;
 
   private void row(Object[]... cells) {
@@ -42,7 +56,7 @@ public class PreviewActivity extends Activity {
       int bw = 110, bh = 90;
       for (int[] z : AdsWidget.SIZES) if (z[0] <= w && z[1] <= h && z[0] * z[1] >= bw * bh) { bw = z[0]; bh = z[1]; }
       FrameLayout f = new FrameLayout(this);
-      View v = AdsWidget.build(this, (String) x[0], (JSONObject) x[1], (JSONObject) x[4], bw, bh, 1, false).apply(this, f);
+      View v = AdsWidget.build(this, (String) x[0], (JSONObject) x[1], (JSONObject) x[4], bw, bh, 1, false, skin).apply(this, f);
       f.addView(v);
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Math.round(w * k), Math.round(h * k));
       p.setMarginEnd(24);
@@ -63,7 +77,7 @@ public class PreviewActivity extends Activity {
     page = new LinearLayout(this);
     page.setOrientation(LinearLayout.VERTICAL);
     page.setPadding(30, 90, 30, 30);
-    page.setBackgroundColor(0xFF7A8AA0);
+    page.setBackground(new Wall());
     try {
       JSONObject sl = todo(5, "đơn", 111), one = todo(1, "đơn", 78), calm = todo(0, "đơn", 64), gm = todo(3, "mess", 91), none = new JSONObject();
       JSONObject d = demo(8, 1024000, 3890000, null);
@@ -77,9 +91,14 @@ public class PreviewActivity extends Activity {
         row(new Object[]{"SL", d, 260, 95, sl});
         row(new Object[]{"SL", d, 260, 158, calm});
         row(new Object[]{"SL", d, 350, 162, none});
+        skin = true;
+        row(new Object[]{"SL", d, 350, 162, sl});
+        skin = false;
         row(new Object[]{"GD", demo(0, 180000, 0, "Token hết hạn, mở app để đổi"), 350, 162, none});
         row(new Object[]{"SL", none, 165, 162, none}, new Object[]{"GM", demo(12, 310000, 0, null), 165, 162, gm});
       }
+      JSONObject cv = new JSONObject().put("vis", new JSONArray("[\"GD\",\"SL\",\"GM\"]"));
+      Log.i("ADSTEST", "xoay: SL>" + Ads.next(cv, "SL") + " GM>" + Ads.next(cv, "GM") + " TT>" + Ads.next(cv, "TT") + " rỗng TT>" + Ads.next(new JSONObject(), "TT"));
       String[] nt = SyncJob.fresh(sl, new java.util.HashSet<>(java.util.Arrays.asList("k1")));
       Log.i("ADSTEST", "thông báo: " + nt[0] + " | " + nt[1].replace("\n", " / ") + " | mở: " + nt[3]);
       Log.i("ADSTEST", "đã báo hết: " + (SyncJob.fresh(one, new java.util.HashSet<>(java.util.Arrays.asList("k0"))) == null));
