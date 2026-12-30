@@ -78,9 +78,15 @@ public class PreviewActivity extends Activity {
       Wake.later(this, "k1"); Wake.later(this, "k2\nk3");
       Log.i("ADSTEST", "để sau: " + Wake.takeLater(this).replace("\n", ",") + " rồi rỗng=" + Wake.takeLater(this).isEmpty());
       new Thread(() -> {
+        try {
+          java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(MainActivity.HOME).openConnection();
+          int code = h.getResponseCode();
+          byte[] x = Shell.bytes(code >= 400 ? h.getErrorStream() : h.getInputStream());
+          Log.i("ADSTEST", "vercel: mã " + code + ", có ETag=" + h.getHeaderField("ETag") + ", " + x.length + " byte, hợp lệ=" + Shell.good(x));
+        } catch (Exception e) { Log.i("ADSTEST", "vercel lỗi " + e); }
         boolean one = Shell.refresh(this), two = Shell.refresh(this);
         Log.i("ADSTEST", "bản lưu web: lần 1=" + one + ", lần 2=" + two + ", số bản mới nhất=" + Update.latest(this, 0) + ", của mình=" + Update.mine(this) + ", tên thử=" + Update.number("Ads Optimizer Android 1.0.20"));
-        Update.install(this);
+        runOnUiThread(() -> { Wake.arm(this); Update.install(getApplicationContext()); });
       }).start();
       Log.i("ADSTEST", "CHẠY NGẦM: việc=" + t.optJSONArray("tasks") + " ngân sách=" + t.opt("pct") + " err=" + d.opt("err") + " hôm nay=" + (d.optJSONArray("days") == null ? null : d.optJSONArray("days").opt(7)) + " đã báo=" + Ads.prefs(this).getString("seen_SL", "").replace("\n", " "));
       finish();
