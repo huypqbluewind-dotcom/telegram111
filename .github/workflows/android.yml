@@ -15,6 +15,7 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - run: mkdir -p android/app/src/debug/assets && cp index.html android/app/src/debug/assets/   # chỉ cho bản thử, không phát hành
       # Chỉ kiểm tra biên dịch. Bước ký và phát hành thêm sau, khi đã có secret chứa khoá ký.
       - run: gradle assembleDebug --no-daemon --stacktrace
         working-directory: android

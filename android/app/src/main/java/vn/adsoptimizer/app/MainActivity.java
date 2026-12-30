@@ -2,6 +2,7 @@ package vn.adsoptimizer.app;
 
 import android.app.Activity;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -21,12 +22,14 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 import java.io.OutputStream;
+import java.util.Set;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
 /** Vỏ của app web: trang web cập nhật trên Vercel là app cập nhật theo. */
 public class MainActivity extends Activity {
-  private static final String HOST = "metaadsminiapp.vercel.app", HOME = "https://" + HOST + "/";
+  static final String HOST = "metaadsminiapp.vercel.app", HOME = "https://" + HOST + "/";
   // Token và cài đặt mà app web đang dùng, chỉ lưu trong máy để widget đọc số.
   static final String READ = "(function(){try{var o={t:getToken(),ev:S.events,tg:S.targets,at:S.attribution,ex:excludedList(),E:{},O:OBJECTIVE_EVENT};"
       + "for(var k in EVENTS)o.E[k]=EVENTS[k].types;return JSON.stringify(o)}catch(e){return ''}})()";
@@ -40,23 +43,18 @@ public class MainActivity extends Activity {
       + "if(currentTab!=='todo'){switchTab('todo');return 1}}catch(e){}return 0})()";
 
   private WebView web;
-  private String project;
+  private String project, task;
   private boolean ready, failed;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
-    project = getIntent().getStringExtra("project");
-    web = new WebView(this);
+    if (b == null) take(getIntent());
+    web = webView(this);
     web.setBackgroundColor(getColor(R.color.bg));
     FrameLayout root = new FrameLayout(this);
     root.setFitsSystemWindows(true);
     root.addView(web);
     setContentView(root);
-    WebSettings s = web.getSettings();
-    s.setJavaScriptEnabled(true);
-    s.setDomStorageEnabled(true);
-    s.setAllowFileAccess(false);
-    s.setAllowContentAccess(false);
     web.addJavascriptInterface(new Bridge(), "AdsApp");
     web.setWebChromeClient(new WebChromeClient());
     web.setWebViewClient(new WebViewClient() {
@@ -85,20 +83,32 @@ public class MainActivity extends Activity {
     web.loadUrl(HOME);
   }
 
+  /** WebView dùng chung cho màn hình chính và lần chạy ngầm của widget: cùng bộ nhớ, cùng token. */
+  static WebView webView(Context c) {
+    WebView w = new WebView(c);
+    WebSettings s = w.getSettings();
+    s.setJavaScriptEnabled(true);
+    s.setDomStorageEnabled(true);
+    s.setAllowFileAccess(false);
+    s.setAllowContentAccess(false);
+    return w;
+  }
+  private void take(Intent i) { project = i.getStringExtra("project"); task = i.getStringExtra("task"); }
+
   @Override protected void onNewIntent(Intent i) {
     super.onNewIntent(i);
     setIntent(i);
-    if (i.getStringExtra("project") != null) { project = i.getStringExtra("project"); go(); }
+    if (i.getStringExtra("project") != null) { take(i); go(); }
   }
 
-  static String goScript(String p) {
-    for (String k : Ads.KEYS) if (k.equals(p)) return "(function(){try{closeSheet();if(currentProject!=='" + k + "'){var b=document.querySelector('#projSeg button[data-proj=\"" + k + "\"]');if(b)b.click()}switchTab('todo')}catch(e){}})()";
+  static String goScript(String p, String task) {
+    for (String k : Ads.KEYS) if (k.equals(p)) return "try{AO_WIDGET.open('" + k + "'," + JSONObject.quote(task == null ? "" : task) + ")}catch(e){}";
     return "(function(){try{closeSheet();switchTab('set')}catch(e){}})()";
   }
   private void go() {
     if (!ready || project == null) return;
-    String js = goScript(project);
-    project = null;
+    String js = goScript(project, task);
+    project = task = null;
     web.evaluateJavascript(js, null);
   }
 
@@ -107,10 +117,24 @@ public class MainActivity extends Activity {
     web.evaluateJavascript(READ, r -> {
       try {
         String j = String.valueOf(new JSONTokener(r).nextValue());
-        if (new JSONObject(j).optString("t").length() < 20 || j.equals(Ads.prefs(this).getString("cfg", ""))) return;
+        if (new JSONObject(j).optString("t").length() < 20) return;
+        snap();
+        if (j.equals(Ads.prefs(this).getString("cfg", ""))) return;
         Ads.prefs(this).edit().putString("cfg", j).apply();
         if (AdsWidget.ids(this).length > 0) SyncJob.once(this);
       } catch (Exception e) { /* trang chưa sẵn sàng, lần sau đọc lại */ }
+    });
+  }
+  /** Vừa xử lý xong trong app thì widget đổi theo ngay, không phải đợi lần chạy sau. */
+  private void snap() {
+    Set<String> ps = AdsWidget.projects(this);
+    if (ps.isEmpty()) return;
+    web.evaluateJavascript("(function(){var o={};" + new JSONArray(ps) + ".forEach(function(p){try{o[p]=AO_WIDGET.snapshot(p)}catch(e){}});return JSON.stringify(o)})()", r -> {
+      try {
+        JSONObject o = new JSONObject(String.valueOf(new JSONTokener(r).nextValue()));
+        for (String p : ps) Ads.saveWeb(this, p, o.optJSONObject(p));
+        AdsWidget.drawAll(this);
+      } catch (Exception e) { /* chưa có dữ liệu thì thôi */ }
     });
   }
   @Override protected void onPause() { sync(); super.onPause(); }

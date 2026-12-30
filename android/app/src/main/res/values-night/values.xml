@@ -6,6 +6,11 @@
   <color name="accent">#5B9BFF</color>
   <color name="good">#34D399</color>
   <color name="bad">#FB7185</color>
+  <color name="warn">#FBBF24</color>
+  <color name="onaccent">#0B1220</color>
+  <color name="kill_bg">#4A1D27</color>
+  <color name="cut_bg">#443312</color>
+  <color name="scale_bg">#123C2F</color>
   <style name="App" parent="@android:style/Theme.DeviceDefault.NoActionBar">
     <item name="android:windowBackground">@color/bg</item>
     <item name="android:colorAccent">@color/accent</item>
