@@ -67,9 +67,28 @@ public class PreviewActivity extends Activity {
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    if (getIntent().getBooleanExtra("install", false)) { Update.install(this); return; }
     if (getIntent().getBooleanExtra("job", false)) { TestJob.start(getApplicationContext()); finish(); return; }
     if (getIntent().getBooleanExtra("result", false)) {
       JSONObject t = Ads.todo(this, "SL"), d = Ads.data(this, "SL");
+      Log.i("ADSTEST", "hôm qua: " + SyncJob.line("SL", d, t, Ads.cfg(this)) + " | yt=" + t.opt("yt") + " | đã gửi báo cáo=" + Ads.prefs(this).getString("report", "chưa"));
+      java.text.SimpleDateFormat z = new java.text.SimpleDateFormat("dd HH:mm");
+      z.setTimeZone(java.util.TimeZone.getTimeZone("GMT+7"));
+      long base = 1798650000000L;   // 31/12/2026 00:00 giờ VN
+      Log.i("ADSTEST", "mốc sáng: " + z.format(Wake.next(base)) + ", " + z.format(Wake.next(base + 9 * 3600000L)));
+      Wake.later(this, "k1"); Wake.later(this, "k2\nk3");
+      Log.i("ADSTEST", "để sau: " + Wake.takeLater(this).replace("\n", ",") + " rồi rỗng=" + Wake.takeLater(this).isEmpty());
+      new Thread(() -> {
+        try {
+          java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(MainActivity.HOME).openConnection();
+          int code = h.getResponseCode();
+          byte[] x = Shell.bytes(code >= 400 ? h.getErrorStream() : h.getInputStream());
+          Log.i("ADSTEST", "vercel: mã " + code + ", có ETag=" + h.getHeaderField("ETag") + ", " + x.length + " byte, hợp lệ=" + Shell.good(x));
+        } catch (Exception e) { Log.i("ADSTEST", "vercel lỗi " + e); }
+        boolean one = Shell.refresh(this), two = Shell.refresh(this);
+        Log.i("ADSTEST", "bản lưu web: đã có=" + !Shell.version(this).isEmpty() + ", lần 1=" + one + ", lần 2=" + two + ", số bản mới nhất=" + Update.latest(this, 0) + ", của mình=" + Update.mine(this) + ", tên thử=" + Update.number("Ads Optimizer Android 1.0.20"));
+        runOnUiThread(() -> Wake.arm(this));
+      }).start();
       Log.i("ADSTEST", "CHẠY NGẦM: việc=" + t.optJSONArray("tasks") + " ngân sách=" + t.opt("pct") + " err=" + d.opt("err") + " hôm nay=" + (d.optJSONArray("days") == null ? null : d.optJSONArray("days").opt(7)) + " đã báo=" + Ads.prefs(this).getString("seen_SL", "").replace("\n", " "));
       finish();
       return;

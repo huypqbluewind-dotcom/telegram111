@@ -1,6 +1,7 @@
 package vn.adsoptimizer.app;
 
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -13,9 +14,11 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -44,7 +47,10 @@ public class MainActivity extends Activity {
 
   private WebView web;
   private String project, task;
-  private boolean ready, failed;
+  private boolean ready, failed, touched, busy, skip;
+  private String shown = "";      // bản trang web đang mở
+  private long checked;
+  private ValueCallback<Uri[]> picker;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -56,7 +62,15 @@ public class MainActivity extends Activity {
     root.addView(web);
     setContentView(root);
     web.addJavascriptInterface(new Bridge(), "AdsApp");
-    web.setWebChromeClient(new WebChromeClient());
+    web.setOnTouchListener((v, e) -> { touched = true; return false; });
+    web.setWebChromeClient(new WebChromeClient() {
+      @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams q) {
+        if (picker != null) picker.onReceiveValue(null);
+        picker = cb;
+        try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 5); return true; }
+        catch (Exception e) { picker = null; toast("Máy không mở được trình chọn file"); return false; }
+      }
+    });
     web.setWebViewClient(new WebViewClient() {
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
         Uri u = r.getUrl();
@@ -64,7 +78,8 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { toast("Không mở được liên kết"); }
         return true;
       }
-      @Override public void onPageStarted(WebView v, String u, Bitmap i) { ready = false; failed = false; }
+      @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return Shell.page(MainActivity.this, r); }
+      @Override public void onPageStarted(WebView v, String u, Bitmap i) { ready = false; failed = false; busy = false; }
       @Override public void onPageFinished(WebView v, String u) {
         if (failed || u == null || !u.startsWith(HOME)) return;
         ready = true;
@@ -80,7 +95,38 @@ public class MainActivity extends Activity {
             + "<p>Kiểm tra kết nối rồi thử lại.</p><a href='" + HOME + "'>Thử lại</a>", "text/html", "UTF-8", null);
       }
     });
+    shown = Shell.version(this);
     web.loadUrl(HOME);
+    Wake.arm(this);
+    if (Build.VERSION.SDK_INT >= 33 && b == null) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+  }
+
+  /** Mỗi lần quay lại app: có trang web mới thì đổi sang ngay, trừ khi đang chạy việc hoặc vừa mở từ thông báo. */
+  @Override protected void onResume() {
+    super.onResume();
+    boolean from = skip;
+    skip = false;
+    if (ready) web.evaluateJavascript("try{AO_WIDGET.later()}catch(e){}", null);
+    if (System.currentTimeMillis() - checked > 5 * 60000L) {
+      checked = System.currentTimeMillis();
+      touched = false;
+      new Thread(() -> { Shell.refresh(this); runOnUiThread(() -> swap(from)); }).start();
+    } else swap(from);
+    Update.ask(this, getIntent().getBooleanExtra("update", false));
+    getIntent().removeExtra("update");
+  }
+  private void swap(boolean from) {
+    String v = Shell.version(this);
+    if (isDestroyed() || v.isEmpty() || v.equals(shown)) return;
+    if (shown.isEmpty() && ready) { shown = v; return; }   // lần đầu: trang vừa tải từ mạng đã là bản mới
+    if (from || touched || busy) return;                    // đang dùng dở: để lần mở sau
+    shown = v;
+    web.loadUrl(HOME);
+  }
+  @Override protected void onActivityResult(int q, int r, Intent d) {
+    if (q != 5 || picker == null) { super.onActivityResult(q, r, d); return; }
+    picker.onReceiveValue(r == RESULT_OK && d != null && d.getData() != null ? new Uri[]{d.getData()} : null);
+    picker = null;
   }
 
   /** WebView dùng chung cho màn hình chính và lần chạy ngầm của widget: cùng bộ nhớ, cùng token. */
@@ -93,7 +139,12 @@ public class MainActivity extends Activity {
     s.setAllowContentAccess(false);
     return w;
   }
-  private void take(Intent i) { project = i.getStringExtra("project"); task = i.getStringExtra("task"); }
+  private void take(Intent i) {
+    project = i.getStringExtra("project");
+    task = i.getStringExtra("task");
+    skip = project != null;
+    if (i.getIntExtra("note", 0) != 0) getSystemService(NotificationManager.class).cancel(i.getIntExtra("note", 0));
+  }
 
   @Override protected void onNewIntent(Intent i) {
     super.onNewIntent(i);
@@ -149,16 +200,18 @@ public class MainActivity extends Activity {
   private final class Bridge {
     @JavascriptInterface public void awake(boolean on) {
       runOnUiThread(() -> {
+        busy = on;
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
       });
     }
+    @JavascriptInterface public String later() { return Wake.takeLater(MainActivity.this); }
     @JavascriptInterface public void save(String name, String data) {
       String done = "Không lưu được file";
       if (Build.VERSION.SDK_INT >= 29) try {
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name.replaceAll("[\\\\/:*?\"<>|]", "_"));
-        v.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
+        v.put(MediaStore.MediaColumns.MIME_TYPE, name.endsWith(".json") ? "application/json" : "text/csv");
         v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
         Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(Base64.decode(data, Base64.DEFAULT)); }
