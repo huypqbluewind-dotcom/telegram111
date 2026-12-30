@@ -5499,6 +5499,7 @@ const AO_WIDGET = {
         days: D.days.slice(0, 8).reverse().map(d => { const x = projAgg(p, [d]); return { d, s: Math.round(x.s), n: Math.round(x.r), v: Math.round(x.rv || 0) }; }),
         kpi: kpiList(p, m, projAgg(p, D.days.slice(1, 8)), targetFor(p)).map(x => ({ l: x.l, v: x.v, s: x.w || x.s, c: x.c || '' })), spend: vnd(m.s), budgetText: b ? k(b) : '',
         budget: Math.round(b), pct: b ? Math.round(m.s / b * 100) : -1, exp: Math.round(expectedFrac() * 100),
+        tiles: ['kill', 'cut', 'scale', 'watch'].map(t => open.filter(r => r.type === t).length), waste: Math.round(open.filter(r => r.type === 'kill').reduce((x, r) => x + r.t.s, 0)),
         count: todo.length, watch: open.length - todo.length, best: best ? { n: best.n, r: best.m.r, c: Math.round(best.m.cpr) } : null,
         tasks: todo.slice(0, 12).map(r => ({ k: r.key, t: r.type, a: AO_WIDGET.act(r.action), n: r.ent.name, s: tidy(r.badge) + (r.type === 'scale' && r.t.r ? ' · ' + r.t.r + ' ' + u : '') }))
       };
@@ -5521,14 +5522,21 @@ const AO_WIDGET = {
     }
     try { AdsApp.done(JSON.stringify(out)); } catch (e) { window.__widgetOut = out; }
   },
-  // Chạm một việc trên widget: mở đúng dự án và hiện bảng xác nhận. Không bao giờ tự gửi lệnh.
+  // Chạm ô Cần tắt/Giảm/Tăng/Xem lại (key = 'filter:kill'…): mở danh sách đã lọc.
+  // Chạm thông báo một việc: mở đúng dự án và hiện bảng xác nhận. Không bao giờ tự gửi lệnh.
   async open(p, key) {
     closeSheet();
     const btn = document.querySelector('#projSeg button[data-proj="' + p + '"]');
     if (currentProject !== p && btn) btn.click();
     if (currentProject !== p) { currentProject = p; LS.set('ao_project', p); }
     focusDay = 'today'; switchTab('todo'); renderAll();
-    if (!key) return;
+    if (!key) { recFilter = 'all'; renderTodo(); return; }
+    if (key.startsWith('filter:')) {
+      recFilter = key.slice(7); campFilter = 'all'; renderTodo();
+      for (let i = 0; i < 160 && (isFetching || !D); i++) await new Promise(res => setTimeout(res, 250));
+      const card = document.querySelector('#healthCard'); if (card && currentTab === 'todo') window.scrollTo({ top: card.offsetTop + card.offsetHeight - 60, behavior: 'smooth' });
+      return;
+    }
     const find = () => RECS.find(r => r.key === key && r.action && !doneMap[r.key]);
     const end = Date.now() + 45e3; let calm = 0;
     while (!find() && Date.now() < end && calm < 8) { calm = isFetching || adLoading || !D ? 0 : calm + 1; await new Promise(res => setTimeout(res, 250)); }

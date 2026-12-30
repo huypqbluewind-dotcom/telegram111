@@ -27,7 +27,9 @@ import org.json.JSONObject;
 
 public class AdsWidget extends AppWidgetProvider {
   private static final String REFRESH = "vn.adsoptimizer.app.REFRESH";
-  static final int[][] SIZES = {{110, 90}, {110, 155}, {250, 90}, {250, 155}, {250, 235}, {250, 294}, {250, 342}, {250, 388}};
+  static final int[][] SIZES = {{110, 90}, {110, 155}, {250, 90}, {250, 155}, {250, 230}, {250, 292}};
+  private static final String[] TILE = {"Cần tắt", "Giảm", "Tăng", "Xem lại"}, TILE_S = {"Tắt", "Giảm", "Tăng", "Xem"}, TILE_KEY = {"kill", "cut", "scale", "watch"};
+  private static final int[] TILE_BG = {R.drawable.t_kill, R.drawable.t_cut, R.drawable.t_scale, R.drawable.t_watch}, TILE_INK = {R.color.bad, R.color.warn, R.color.good, R.color.view};
 
   @Override public void onDisabled(Context c) { SyncJob.cancel(c); }
   @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { SyncJob.schedule(c); for (int id : ids) draw(c, m, id, false); }
@@ -75,12 +77,13 @@ public class AdsWidget extends AppWidgetProvider {
     int n = tasks == null ? 0 : tasks.length(), total = Math.max(n, t.optInt("count")), used = t.optInt("pct", -1), exp = t.optInt("exp");
     String unit = t.optString("unit", Ads.unit(cfg, p)), err = d.optString("err");
     boolean wide = w >= 250;
-    int grid = !f.ok || !wide || h < 155 ? 0 : h < 235 ? 1 : 2, fit = !wide ? 0 : h >= 388 ? 3 : h >= 342 ? 2 : h >= 294 ? 1 : 0;
+    int grid = !f.ok || !wide || h < 155 ? 0 : h < 292 ? 1 : 2;
+    boolean tight = h < 230;   // cỡ 4×2: ô gọn để vừa cả số liệu lẫn việc cần làm
     RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.w_card);
 
     long time = d.optLong("at");
     v.setTextViewText(R.id.name, busy ? "Đang tải…" : Ads.name(p) + (wide ? " · hôm nay" + (time > 0 ? " · " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(time)) : "") : ""));
-    v.setTextViewText(R.id.count, tasks == null ? "" : total > 0 ? total + " việc" : wide ? "Đang ổn" : "");
+    v.setTextViewText(R.id.count, tasks == null || grid > 0 ? "" : total > 0 ? total + " việc" : "");
     v.setTextColor(R.id.count, c.getColor(total == 0 ? R.color.good : n > 0 && tasks.optJSONObject(0).optString("t").equals("scale") ? R.color.good : R.color.bad));
 
     // Chi tiêu, % ngân sách và thanh tiến độ có vạch mức nên tiêu
@@ -92,7 +95,7 @@ public class AdsWidget extends AppWidgetProvider {
     for (int x : new int[]{R.id.pct, R.id.under}) v.setTextColor(x, c.getColor(err.isEmpty() ? R.color.soft : R.color.bad));
     show(v, R.id.bar, f.ok && used >= 0);
     if (f.ok && used >= 0) v.setImageViewBitmap(R.id.bar, bar(c, used, exp, wide ? w + 70 : w + 20));
-    boolean pace = grid == 2 && used >= 0;
+    boolean pace = grid > 0 && !tight && used >= 0;
     show(v, R.id.pace, pace);
     if (pace) {
       boolean slow = used < exp * 0.7, fast = used > exp * 1.3;
@@ -119,40 +122,41 @@ public class AdsWidget extends AppWidgetProvider {
     for (int k = 0; k < grid * 3; k++) {
       JSONObject x = kpi.optJSONObject(pick[k]);
       if (x == null) continue;
-      RemoteViews r = new RemoteViews(c.getPackageName(), R.layout.w_cell);
+      RemoteViews r = new RemoteViews(c.getPackageName(), tight ? R.layout.w_cell_s : R.layout.w_cell);
       String s = x.optString("c");
       r.setTextViewText(R.id.cl, x.optString("l"));
       r.setTextViewText(R.id.cv, x.optString("v"));
       r.setTextColor(R.id.cv, c.getColor(s.equals("good") ? R.color.good : s.equals("warn") ? R.color.warn : s.equals("bad") ? R.color.bad : R.color.ink));
-      r.setTextViewText(R.id.cs, x.optString("s"));
+      if (!tight) r.setTextViewText(R.id.cs, x.optString("s"));
       v.addView(k < 3 ? R.id.g1 : R.id.g2, r);
     }
 
-    // Việc cần làm: chạm để mở bảng xác nhận
-    v.removeAllViews(R.id.rows);
-    JSONObject best = t.optJSONObject("best");
-    for (int k = 0; k < Math.min(n, fit); k++) {
-      JSONObject x = tasks.optJSONObject(k);
-      v.addView(R.id.rows, item(c, x.optString("a"), x.optString("n"), x.optString("s"), x.optString("t"), open(c, p, x.optString("k"))));
+    // Việc cần làm: 4 ô đếm như trong app, chạm để mở danh sách đã lọc
+    JSONArray tiles = t.optJSONArray("tiles");
+    boolean on = grid > 0 && tiles != null && tiles.length() == 4;
+    show(v, R.id.g3, on);
+    v.removeAllViews(R.id.g3);
+    for (int k = 0; on && k < 4; k++) {
+      RemoteViews r = new RemoteViews(c.getPackageName(), tight ? R.layout.w_tile_s : R.layout.w_tile);
+      r.setInt(R.id.item, "setBackgroundResource", TILE_BG[k]);
+      r.setTextViewText(R.id.cv, tiles.optString(k));
+      r.setTextViewText(R.id.cl, tight ? TILE_S[k] : TILE[k]);
+      r.setTextColor(R.id.cv, c.getColor(TILE_INK[k]));
+      r.setTextColor(R.id.cl, c.getColor(TILE_INK[k]));
+      if (!tight) {
+        long waste = k == 0 ? t.optLong("waste") : 0;
+        r.setTextViewText(R.id.cs, waste > 0 ? "đang đốt " + Ads.money(waste) : "");
+        show(r, R.id.cs, waste > 0);
+      }
+      r.setOnClickPendingIntent(R.id.item, open(c, p, "filter:" + TILE_KEY[k]));
+      v.addView(R.id.g3, r);
     }
-    if (fit > 0 && n == 0 && best != null) v.addView(R.id.rows, item(c, "Tốt nhất", best.optString("n"), Ads.num(best.optDouble("r")) + " " + unit + " · " + Ads.money(best.optDouble("c")) + "/" + unit, "scale", open(c, p, "")));
 
     v.setOnClickPendingIntent(android.R.id.background, open(c, p, ""));
     v.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(c, id, new Intent(c, AdsWidget.class).setAction(REFRESH).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
     return v;
   }
 
-  private static RemoteViews item(Context c, String tag, String title, String sub, String type, PendingIntent tap) {
-    RemoteViews r = new RemoteViews(c.getPackageName(), R.layout.w_item);
-    boolean kill = type.equals("kill"), cut = type.equals("cut");
-    r.setTextViewText(R.id.tag, tag);
-    r.setInt(R.id.tag, "setBackgroundResource", kill ? R.drawable.t_kill : cut ? R.drawable.t_cut : R.drawable.t_scale);
-    r.setTextColor(R.id.tag, c.getColor(kill ? R.color.bad : cut ? R.color.warn : R.color.good));
-    r.setTextViewText(R.id.title, title);
-    r.setTextViewText(R.id.sub, sub);
-    r.setOnClickPendingIntent(R.id.item, tap);
-    return r;
-  }
   private static JSONArray basic(JSONObject cfg, String p, Ads.Fig f, String unit) {
     JSONArray a = new JSONArray();
     try {

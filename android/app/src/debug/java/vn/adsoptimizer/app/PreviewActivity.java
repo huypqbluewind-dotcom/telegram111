@@ -23,7 +23,7 @@ public class PreviewActivity extends Activity {
         {"cut", "Giảm 50%", "Set len 05 - Remarketing", "Giá 198k · 2 " + unit}, {"scale", "Tăng 20%", "Áo len cổ lọ - Broad", "Giá 0,7× mục tiêu · 4 " + unit}, {"scale", "Tăng 20%", "Chân váy 11", "Giá 0,6× mục tiêu · 3 " + unit}};
     JSONArray l = new JSONArray();
     for (int i = 0; i < n; i++) l.put(new JSONObject().put("k", "k" + i).put("t", a[i][0]).put("a", a[i][1]).put("n", a[i][2]).put("s", a[i][3]));
-    return new JSONObject().put("day", Ads.day(0)).put("unit", unit).put("tasks", l).put("count", n).put("watch", 0).put("pct", pct).put("exp", 97).put("spend", "1.064.991đ").put("budgetText", "960k").put("best", new JSONObject().put("n", "Áo len cổ lọ - Broad").put("r", 4).put("c", 62000)).put("kpi", kpi());
+    return new JSONObject().put("day", Ads.day(0)).put("unit", unit).put("tasks", l).put("count", n).put("watch", 0).put("pct", pct).put("exp", 97).put("tiles", new JSONArray(n == 0 ? "[0,0,0,2]" : "[1,0,0,9]")).put("waste", n == 0 ? 0 : 38000).put("spend", "1.064.991đ").put("budgetText", "960k").put("best", new JSONObject().put("n", "Áo len cổ lọ - Broad").put("r", 4).put("c", 62000)).put("kpi", kpi());
   }
   private static JSONArray kpi() throws Exception {
     JSONArray l = new JSONArray();
@@ -71,7 +71,7 @@ public class PreviewActivity extends Activity {
       if (getIntent().getIntExtra("page", 0) == 0) {
         row(new Object[]{"SL", d, 350, 162, sl});
         row(new Object[]{"SL", d, 350, 240, sl});
-        row(new Object[]{"SL", d, 350, 345, sl});
+        row(new Object[]{"SL", d, 350, 305, sl});
       } else {
         row(new Object[]{"SL", d, 110, 95, sl}, new Object[]{"SL", d, 220, 162, sl});
         row(new Object[]{"SL", d, 260, 95, sl});
