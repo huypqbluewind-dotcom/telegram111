@@ -152,7 +152,13 @@ async function sync(req, env, p) {
   if (p !== '/sync') return null;
   const want = (await getRow(env, 'sync:auth')).v;
   if (!want) return out(env, { code: 404, message: 'Chưa đặt mật khẩu đồng bộ' }, 404);
-  if (await sha(req.headers.get('x-sync-auth') || '') !== want) return out(env, { code: 401, message: 'Sai mật khẩu đồng bộ' }, 401);
+  const bk = 'bad:' + (req.headers.get('cf-connecting-ip') || '?'), hour = Math.floor(Date.now() / 36e5);
+  if (await sha(req.headers.get('x-sync-auth') || '') !== want) {
+    const b = (await getRow(env, bk)).v, n = b && b.h === hour ? b.n + 1 : 1;
+    if (n > 10) return out(env, { code: 429, message: 'Nhập sai quá nhiều lần, thử lại sau 1 giờ' }, 429);
+    await put(env, bk, { h: hour, n });
+    return out(env, { code: 401, message: 'Sai mật khẩu đồng bộ' }, 401);
+  }
   if (req.method === 'POST') {
     const b = await req.json();
     if (typeof b.blob !== 'string' || !b.blob || b.blob.length > 900000 || !(b.rev >= 0)) return out(env, { code: 400, message: 'Dữ liệu đồng bộ không hợp lệ hoặc quá lớn' }, 400);
@@ -337,11 +343,11 @@ async function tests(env, sh) {
 function advice(c) {
   const roi = c.cost ? c.rev / c.cost : 0, n = '“' + (c.name.length > 40 ? c.name.slice(0, 38) + '…' : c.name) + '”';
   if (!c.on) return null;
-  if (!c.cost) return [2, `${n} đang bật nhưng hôm qua không tiêu. Kiểm tra lịch live, trạng thái và ngân sách tài khoản.`];
-  if (c.cost >= 100000 && !c.orders) return [5, `${n} tiêu ${kd(c.cost)} mà chưa có đơn. Xem lại sản phẩm ghim, giá và video.`];
+  if (!c.cost) return [2, `${n} đang bật nhưng hôm qua không tiêu. Kiểm tra lịch live và trạng thái camp.`];
+  if (c.cost >= 50000 && !c.orders) return [5, `${n} tiêu ${kd(c.cost)} mà chưa có đơn. Xem lại sản phẩm ghim, giá và video.`];
   if (c.cost >= 100000 && c.roiT && roi < c.roiT * 0.8) return [4, `${n} ROI ${x1(roi)}, dưới mục tiêu ${x1(c.roiT)}. Chưa nên tăng ngân sách.`];
   if (c.budget && c.cost >= c.budget * 0.8 && c.roiT && roi >= c.roiT * 1.3) return [3, `${n} ROI ${x1(roi)}, đã dùng ${Math.round(c.cost / c.budget * 100)}% ngân sách. Có thể thử tăng 20%, rồi xem doanh thu có tăng theo không vì ROI này gồm cả đơn tự nhiên.`];
-  if (c.budget && c.cost < c.budget * 0.5 && c.roiT && roi >= c.roiT) return [1, `${n} mới dùng ${Math.round(c.cost / c.budget * 100)}% ngân sách dù ROI đạt. Kiểm tra ngân sách tài khoản.`];
+  if (c.budget && c.cost < c.budget * 0.5 && c.roiT && roi >= c.roiT) return [1, `${n} mới dùng ${Math.round(c.cost / c.budget * 100)}% ngân sách dù ROI đạt. Live thêm giờ hoặc hạ nhẹ ROI mục tiêu nếu muốn tiêu nhiều hơn.`];
   return null;
 }
 async function morning(env, chat, n) {
@@ -388,7 +394,8 @@ async function watchLive(env, chat, u, sh, list, n) {
 async function tick(env) {
   if (!env.TIKTOK_TOKEN || !env.DB) return;
   const n = vnNow(), chat = env.TELEGRAM_TOKEN ? (await getRow(env, 'tg:chat')).v : null, u = await getRule(env);
-  const safe = async (what, f) => { try { await f(); } catch (e) { console.log(what + ': ' + e.message); } };   // một phần lỗi thì các phần khác vẫn chạy
+  let bad = '';
+  const safe = async (what, f) => { try { await f(); } catch (e) { bad = e.message; console.log(what + ': ' + e.message); } };   // một phần lỗi thì các phần khác vẫn chạy
   if (chat) await safe('quy tắc sáng', async () => {
     const off = (await getRow(env, 'tg:off')).v;
     if (off) { if (n.day > off.day || n.min >= off.back) await turnOn(env, chat, off, ' theo lịch ' + hm(off.back)); return; }
@@ -407,6 +414,15 @@ async function tick(env) {
     await trackChanges(env, sh, list);
     if (chat && u.live) await watchLive(env, chat, u, sh, list, n);
   });
+  // Lỗi 3 lượt liền (khoảng 30 phút) thì báo một lần, chạy lại được cũng báo
+  const f = (await getRow(env, 'tick:fail')).v || { n: 0 };
+  if (bad) {
+    const k = f.n + 1, tell = chat && k >= 3 && !f.told && (await tg(env, 'sendMessage', { chat_id: chat, text: '❗ Khoảng 30 phút nay bot không lấy được số TikTok: ' + bad.slice(0, 200) + '\n\nTrong lúc này cảnh báo và báo cáo có thể thiếu.' })).ok;
+    await put(env, 'tick:fail', { n: k, told: !!(f.told || tell) });
+  } else if (f.n) {
+    if (f.told && chat) await tg(env, 'sendMessage', { chat_id: chat, text: '✅ Đã lấy lại được số TikTok, bot chạy bình thường.' });
+    await put(env, 'tick:fail', null);
+  }
 }
 async function onTelegram(env, x) {
   const msg = x.message, cb = x.callback_query;
@@ -428,6 +444,8 @@ async function onTelegram(env, x) {
   if (act === 'off') {
     if (day !== n.day || n.min >= u.back) { await edit('Nút này đã hết hạn, ' + u.name + ' không thay đổi.'); await say('Nút đã hết hạn'); return; }
     if ((await getRow(env, 'tg:off')).v) { await say('Đã tắt rồi'); return; }
+    const c0 = await campaignToday(env, u, n.day).catch(() => null);
+    if (c0 && !c0.on) { await edit(u.name + ' đang tắt sẵn nên bot không làm gì. Bot cũng sẽ không tự bật lại.'); await say('Camp đang tắt sẵn'); return; }
     // Ghi dấu trước khi tắt: lỡ đứt giữa chừng thì vẫn được bật lại
     await put(env, 'tg:off', { day: n.day, adv: u.adv, campaign: u.campaign, name: u.name, back: u.back });
     const j = await setStatus(env, u.adv, u.campaign, 'DISABLE');
@@ -488,6 +506,7 @@ export default {
         if (!env.APP_KEY) return out(env, { code: 403, message: 'Worker chưa đặt APP_KEY' }, 403);
         const a = await telegram(req, env, p, u.origin); if (a) return a;
       }
+      if (req.method === 'POST' && !env.APP_KEY) return out(env, { code: 403, message: 'Worker chưa đặt APP_KEY nên chỉ đọc được, chưa đổi được chiến dịch' }, 403);
       if (p === '/ping') {
         const ids = (q.get('advertiser_ids') || '').split(',').filter(isId);
         if (!ids.length) return out(env, { code: 400, message: 'Thiếu advertiser_ids' }, 400);
@@ -572,7 +591,6 @@ export default {
         }
         return out(env, { code: 0, data: { day, now: nowMin, list } });
       }
-      if (req.method === 'POST' && !env.APP_KEY) return out(env, { code: 403, message: 'Worker chưa đặt APP_KEY nên chỉ đọc được, chưa đổi được chiến dịch' }, 403);
       if (p === '/status' && req.method === 'POST') {
         const b = await req.json();
         if (!isId(b.advertiser_id) || !isId(b.campaign_id) || !['ENABLE', 'DISABLE'].includes(b.status)) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);

@@ -4810,7 +4810,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFi
 
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.5.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.5.1', WEB_DATE = '01/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -6727,7 +6727,7 @@ else {
       try { GM.posts = await gmReadPosts(); }
       catch (e) {
         // Token chỉ có quyền quảng cáo thì không đọc được bài của page → dùng các bài đã từng chạy, bài khác thì dán ID
-        GM.note = 'Chưa đọc được bài mới của page (' + e.message + '). Token cần thêm quyền pages_show_list và pages_read_engagement, và tài khoản phải có vai trò trên page Gomie. Tạm thời app hiện các bài đã từng chạy; bài khác thì dán ID ở dưới.';
+        GM.note = 'Chưa đọc được bài mới của page (' + e.message + '). Token cần đủ quyền pages_show_list, pages_read_engagement và pages_read_user_content, và tài khoản phải có vai trò trên page Gomie. Tạm thời app hiện các bài đã từng chạy; bài khác thì dán ID ở dưới.';
         GM.posts = Object.keys(GM.used).filter(id => id.startsWith(gcfg().page + '_')).map(id => ({ id, message: GM.used[id].message, pic: GM.used[id].pic, url: 'https://www.facebook.com/' + id }));
       }
       const ids = new Set(GM.posts.map(p => p.id)); [...GM.sel].forEach(id => { if (!ids.has(id)) GM.sel.delete(id); });
