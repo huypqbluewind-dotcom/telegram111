@@ -819,7 +819,7 @@ const LS = {
 // Mật khẩu được đổi thành 2 phần ngay trên máy: một phần để Worker nhận ra bạn, một phần để mã hoá. Worker chỉ giữ bản đã mã hoá.
 const SYNC_URL = 'https://ads-tiktok-bridge.quanghuymkt79.workers.dev';
 const SYNC_LOGS = ['ao_log', 'ao_budget_history'];   // gộp từ mọi máy, không ghi đè
-const SYNC_KEYS = ['meta_access_token', 'ao_tik', 'ao_lenqc', 'ao_settings', 'ao_tik_margin', 'ao_accsel', 'ao_nav', 'ao_projvis', 'ao_snooze', 'ao_cooldown', 'ao_log_cut'].concat(SYNC_LOGS);
+const SYNC_KEYS = ['meta_access_token', 'ao_tik', 'ao_lenqc', 'ao_lenqc_gm', 'ao_settings', 'ao_tik_margin', 'ao_accsel', 'ao_nav', 'ao_projvis', 'ao_snooze', 'ao_cooldown', 'ao_log_cut'].concat(SYNC_LOGS);
 const SYNC = { busy: false, again: false, timer: 0, at: 0, err: '', pending: false };
 function syncCfg() { const c = LS.get('ao_sync', null); return c && c.auth && c.key && c.url ? c : null; }
 function syncMark(k) {
@@ -4810,7 +4810,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFi
 
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.3.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.4.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -5552,7 +5552,7 @@ function navSettingsHtml() {
   const o = navOpts();
   return `<div class="h2">📱 Thanh menu dưới</div><div class="card">
     <label class="row between" style="padding:6px 0"><span><b>Power BI</b><br><span class="xs muted">Báo cáo theo tháng, kế hoạch ngân sách</span></span><input type="checkbox" data-navopt="pbi" ${o.pbi ? 'checked' : ''} style="width:20px;height:20px"></label>
-    <label class="row between" style="padding:6px 0;border-top:1px solid var(--border)"><span><b>Lên QC</b><br><span class="xs muted">Lên quảng cáo từ Google Sheet (GD)</span></span><input type="checkbox" data-navopt="lenqc" ${o.lenqc ? 'checked' : ''} style="width:20px;height:20px"></label>
+    <label class="row between" style="padding:6px 0;border-top:1px solid var(--border)"><span><b>Lên QC</b><br><span class="xs muted">Từ Google Sheet (GD) hoặc bài viết có sẵn (Gomie)</span></span><input type="checkbox" data-navopt="lenqc" ${o.lenqc ? 'checked' : ''} style="width:20px;height:20px"></label>
     <div class="hint">Việc cần làm, Quản lý QC, Nhật ký và Cài đặt luôn hiện. Tắt tab nào thì tab đó ẩn khỏi thanh dưới, dữ liệu vẫn giữ nguyên.</div>
     <div class="acts"><button class="btn" data-act="openLenqcTpl">🚀 Sửa chiến dịch mẫu (Lên QC)</button></div></div>`;
 }
@@ -5596,7 +5596,7 @@ document.addEventListener('click', ev => {
   if (ds.accpick !== undefined) { toggleAcc(ds.accpick); openAccPicker(); return; }
   if (ds.dup) { openDuplicate([ds.dup]); return; }
   if (ds.dupon) { const x = (window._dupLast || []).find(y => y.id === ds.dupon) || {}; confirmActions([{ action: { kind: 'activate', id: ds.dupon, type: 'adset', name: x.name || ds.dupon }, reason: 'Bật bản sao', acc: x.acc || '' }]); return; }
-  if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); loadProjectIfNeeded(); return; }
+  if (ds.proj) { currentProject = ds.proj; LS.set('ao_project', currentProject); selected.clear(); renderAll(); if (currentTab === 'lenqc' && window.LENQC) LENQC.render(); loadProjectIfNeeded(); return; }
   if (ds.focus) { focusDay = ds.focus; selected.clear(); renderAll(); return; }
   if (ds.filter) { recFilter = recFilter === ds.filter ? 'all' : ds.filter; renderTodo(); return; }
   if (ds.recsort) { recSort = ds.recsort; renderTodo(); return; }
@@ -6298,6 +6298,7 @@ else {
   }
   async function startRun() {
     if (ST.run && !ST.run.done) return toast('Đang lên ads, chờ lượt này xong', 'err');
+    if (gmBusy()) return toast('Đang lên ads, chờ lượt này xong', 'err');
     const rows = (ST.rows || []).filter(r => !(r.missing || []).length && !r.error);
     if (!rows.length) return toast('Không có dòng nào sẵn sàng', 'err');
     if (!getToken()) return toast('Chưa có token Meta', 'err');
@@ -6332,6 +6333,7 @@ else {
   }
   function render() {
     const el = box(); if (!el) return;
+    if (gmBusy() || ST.src === 'gm') return gmRender();
     if (ST.view === 'run' || ST.view === 'result') return renderRun();
     if (ST.view === 'tpl') return renderTpl();
     const c = cfg(), ready = c.script && c.key && c.worker;
@@ -6351,7 +6353,7 @@ else {
         ${miss ? '<div class="xs" style="margin-top:6px;color:var(--kill)">Đã tô đỏ ô thiếu và ghi vào cột Trạng thái lên. Bổ sung xong, đổi lại "Đợi".</div>' : `<div class="xs muted" style="margin-top:6px;line-height:1.5">Page: ${esc(pageName(r.page))}<br>Link: ${esc(r.link)}</div><details style="margin-top:4px"><summary class="xs" style="color:var(--blue)">Xem nội dung</summary>${vers(r).text.map((t, i, a) => `<div class="xs" style="white-space:pre-wrap;margin-top:6px">${a.length > 1 ? '<b>Bản ' + (i + 1) + '</b>\n' : ''}${esc(t)}</div>`).join('')}${vers(r).head.length > 1 ? `<div class="xs" style="margin-top:6px"><b>Tiêu đề:</b> ${vers(r).head.map(esc).join(' · ')}</div>` : ''}</details>`}
       </div>`;
     };
-    el.innerHTML = `
+    el.innerHTML = `${srcSeg()}
       <div class="row between"><div><div class="b lg">Lên ads từ Google Sheet</div><div class="xs muted">Chỉ lên các dòng có cột Trạng thái lên = "Đợi"</div></div><button class="iconbtn" data-lq="openCfg" aria-label="Cấu hình">⚙️</button></div>
       ${ST.cfgOpen || !ready ? cfgHtml() : ''}
       ${ST.last ? `<div class="banner info" style="margin-top:12px">Lần lên gần nhất ${esc(new Date(ST.last.at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }))} (${esc(ST.last.tab)}): ${ST.last.ok} đã lên · ${ST.last.err} lỗi${ST.last.skip ? ' · ' + ST.last.skip + ' chưa chạy' : ''}</div>` : ''}
@@ -6502,6 +6504,7 @@ else {
   function onClick(ev) {
     const b = ev.target.closest('[data-lq]'); if (!b) return;
     const a = b.dataset.lq;
+    if (gmClick(a, b)) return;
     if (a === 'tab') { ST.tab = +b.dataset.i; ST.rows = null; ST.err = ''; render(); }
     else if (a === 'load') load();
     else if (a === 'run') startRun();
@@ -6532,13 +6535,248 @@ else {
       mpost(id, { status: 'ACTIVE' }).then(() => { b.textContent = 'Đã bật ✓'; toast('Đã bật quảng cáo — Meta sẽ duyệt trước khi chạy', 'ok', 4000); }).catch(e => { b.disabled = false; b.textContent = 'Bật quảng cáo'; toast(e.message, 'err', 6000); });
     }
   }
+  // =====================================================================
+  //  GOMIE: LÊN QUẢNG CÁO TIN NHẮN TỪ BÀI VIẾT CÓ SẴN
+  //  Chọn bài → 1 chiến dịch chung, mỗi tệp khách 1 nhóm → quảng cáo TẠM DỪNG dùng đúng bài gốc (giữ like, comment).
+  //  Chiến dịch và nhóm tìm theo tên: có rồi thì dùng lại, không tạo trùng. Lỗi thì chỉ dọn phần vừa tạo.
+  // =====================================================================
+  const GDEF = { act: 'act_1955352408780065', page: '100319988228366', camp: 'GOMIE_MESS', budget: 150000,
+    groups: [{ k: 'GIADINH', name: 'Gia đình / Tết' }, { k: 'QUATANG', name: 'Quà tặng / Nhà hàng' }] };
+  const GREET = 'Gomie chào anh/chị! Mình đang tìm bát đĩa cho nhu cầu nào ạ?\n1. Bộ đồ ăn gia đình\n2. Nhà hàng, khách sạn\n3. Quà tặng in logo\n4. Xem mẫu và giá';
+  const gcfg = () => Object.assign({}, GDEF, LS.get('ao_lenqc_gm', {}) || {}, { groups: GDEF.groups });
+  const GM = { posts: null, used: {}, sel: new Set(), grp: 0, loading: false, err: '', note: '', info: null, run: null, view: 'list', cfgOpen: false, stop: false };
+  const GSTEPS = [['creative', 'Lấy bài viết làm quảng cáo'], ['adset', 'Chuẩn bị chiến dịch + nhóm'], ['ad', 'Tạo quảng cáo (tạm dừng)']];
+  const firstLine = t => (String(t || '').split('\n').map(x => x.trim()).find(Boolean) || 'Bài không có chữ');
+  const slug = t => firstLine(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^A-Za-z0-9]+/g, ' ').trim().toUpperCase().slice(0, 40).trim() || 'BAI VIET';
+  const gmAdName = p => ddmmyy() + '_GOMIE_' + gcfg().groups[GM.grp].k + '_' + slug(p.message);
+  const gmAdsetName = g => gcfg().camp + '_' + g.k;
+  const alive = x => !/DELETED|ARCHIVED/.test(x.effective_status || '');
+  const gmBusy = () => GM.run && !GM.run.done;
+  // Đọc hết các trang của một danh sách
+  async function mall(path, params, max) {
+    let out = [], after = '';
+    for (let i = 0; i < (max || 5); i++) {
+      const j = await mget(path, Object.assign({}, params, after ? { after } : {}));
+      out = out.concat(j.data || []);
+      after = j.paging && j.paging.next && j.paging.cursors ? j.paging.cursors.after : ''; if (!after) break;
+    }
+    return out;
+  }
+  async function gmFindCamp() {
+    const c = gcfg();
+    const l = await mall(c.act + '/campaigns', { fields: 'id,name,effective_status,objective,daily_budget,lifetime_budget', filtering: JSON.stringify([{ field: 'name', operator: 'CONTAIN', value: c.camp }]), limit: 100 });
+    return l.filter(x => x.name === c.camp && alive(x))[0] || null;
+  }
+  async function gmReadInfo() {
+    const camp = await gmFindCamp(); let sets = [];
+    if (camp) sets = (await mall(camp.id + '/adsets', { fields: 'id,name,effective_status,daily_budget,optimization_goal,destination_type', limit: 100 })).filter(alive);
+    GM.info = { camp, sets }; return GM.info;
+  }
+  // Bài đã từng chạy quảng cáo: { idBài: { ads: n, sets: { idNhóm: 1 }, on: đang bật } }
+  async function gmReadUsed() {
+    const ads = await mall(gcfg().act + '/ads', { fields: 'id,name,effective_status,adset_id,creative{body,thumbnail_url,object_story_id,effective_object_story_id}', limit: 100 });
+    const u = {};
+    ads.filter(alive).forEach(a => {
+      const cr = a.creative || {};
+      [cr.object_story_id, cr.effective_object_story_id].filter((x, i, l) => x && l.indexOf(x) === i).forEach(id => {
+        const o = u[id] || (u[id] = { ads: 0, sets: {}, on: false, message: cr.body || a.name, pic: cr.thumbnail_url || '' });
+        o.ads++; o.sets[a.adset_id] = a.id; if (a.effective_status === 'ACTIVE') o.on = true;
+      });
+    });
+    GM.used = u; return u;
+  }
+  async function gmReadPosts() {
+    const c = gcfg();
+    let tok = ''; try { tok = (await mget(c.page, { fields: 'access_token' })).access_token || ''; } catch (e) { /* thử tiếp bằng token đang có */ }
+    const base = 'id,message,created_time,full_picture,permalink_url,status_type,is_published', extra = ',promotable_id,is_eligible_for_promotion,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)';
+    const p = f => Object.assign({ fields: f, limit: 30 }, tok ? { access_token: tok } : {});
+    let j; try { j = await mget(c.page + '/published_posts', p(base + extra)); }
+    catch (e) { if ((e.meta || {}).code !== 100) throw e; j = await mget(c.page + '/published_posts', p(base)); }
+    const cnt = x => ((x || {}).summary || {}).total_count || 0;
+    return (j.data || []).filter(x => x.is_published !== false && (x.message || x.full_picture)).map(x => ({
+      id: x.promotable_id || x.id, message: x.message || '', at: x.created_time, pic: x.full_picture || '', url: x.permalink_url || '',
+      like: cnt(x.reactions), cmt: cnt(x.comments), share: (x.shares || {}).count || 0, no: x.is_eligible_for_promotion === false
+    }));
+  }
+  async function gmLoad() {
+    if (GM.loading || gmBusy()) return;
+    if (demoMode) { GM.err = 'Đang xem thử bằng dữ liệu mẫu. Thoát xem thử để đọc bài thật của page Gomie.'; return render(); }
+    if (!getToken()) { GM.err = 'Chưa có token Meta. Vào Cài đặt để nhập.'; return render(); }
+    GM.loading = true; GM.err = ''; GM.note = ''; render();
+    try {
+      await Promise.all([gmReadUsed(), gmReadInfo()]);
+      try { GM.posts = await gmReadPosts(); }
+      catch (e) {
+        // Token chỉ có quyền quảng cáo thì không đọc được bài của page → dùng các bài đã từng chạy, bài khác thì dán ID
+        GM.note = 'Chưa đọc được bài mới của page (' + e.message + '). Token cần thêm quyền pages_show_list và pages_read_engagement, và tài khoản phải có vai trò trên page Gomie. Tạm thời app hiện các bài đã từng chạy; bài khác thì dán ID ở dưới.';
+        GM.posts = Object.keys(GM.used).filter(id => id.startsWith(gcfg().page + '_')).map(id => ({ id, message: GM.used[id].message, pic: GM.used[id].pic, url: 'https://www.facebook.com/' + id }));
+      }
+      const ids = new Set(GM.posts.map(p => p.id)); [...GM.sel].forEach(id => { if (!ids.has(id)) GM.sel.delete(id); });
+    } catch (e) { GM.err = e.message; }
+    GM.loading = false; render();
+  }
+  function gmAddPost() {
+    const raw = ($('gmPid').value || '').trim(), page = gcfg().page;
+    const m = raw.match(/(\d{6,})_(\d{6,})/) || raw.match(/\/posts\/(?:[^/?#]+\/)?()(\d{6,})/) || raw.match(/[?&]story_fbid=()(\d{6,})/) || raw.match(/^()(\d{6,})$/);
+    if (!m) return toast('Không nhận ra ID. Dán ID số của bài (dạng số hoặc PageID_PostID); link chứa "pfbid" không dùng được.', 'err', 6000);
+    if (m[1] && m[1] !== page) return toast('Bài này không thuộc page Gomie', 'err', 5000);
+    const id = page + '_' + m[2]; GM.posts = GM.posts || [];
+    if (!GM.posts.some(p => p.id === id)) GM.posts.unshift({ id, message: (GM.used[id] || {}).message || 'Bài ' + m[2], pic: (GM.used[id] || {}).pic || '', url: 'https://www.facebook.com/' + id });
+    GM.sel.add(id); render();
+  }
+  async function gmCreative(name, p) {
+    const c = gcfg(), base = { name, object_story_id: p.id };
+    try { return { id: (await mpost(c.act + '/adcreatives', Object.assign({ call_to_action: { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } } }, base))).id, cta: true }; }
+    catch (e) {
+      // Một số bài không nhận thêm nút → dùng nguyên bài, báo để kiểm tra lại nút nhắn tin
+      if ((e.meta || {}).code !== 100) throw e;
+      return { id: (await mpost(c.act + '/adcreatives', base)).id, cta: false };
+    }
+  }
+  async function gmEnsure(g, fresh) {
+    const c = gcfg(), I = GM.info;
+    if (!I.camp) {
+      const p = { name: c.camp, objective: 'OUTCOME_ENGAGEMENT', buying_type: 'AUCTION', special_ad_categories: [], status: 'ACTIVE' };
+      let j; try { j = await mpost(c.act + '/campaigns', p); }
+      catch (e) { if (!/is_adset_budget_sharing_enabled/.test(JSON.stringify(e.meta || {}))) throw e; j = await mpost(c.act + '/campaigns', Object.assign({ is_adset_budget_sharing_enabled: false }, p)); }
+      I.camp = { id: j.id, name: c.camp, effective_status: 'ACTIVE' }; fresh.camp = j.id;
+    }
+    let s = I.sets.find(x => x.name === gmAdsetName(g));
+    if (!s) {
+      const cbo = +I.camp.daily_budget || +I.camp.lifetime_budget;
+      const j = await mpost(c.act + '/adsets', Object.assign({
+        name: gmAdsetName(g), campaign_id: I.camp.id, status: 'ACTIVE', billing_event: 'IMPRESSIONS', optimization_goal: 'CONVERSATIONS', destination_type: 'MESSENGER', promoted_object: { page_id: c.page },
+        targeting: { geo_locations: { countries: ['VN'], location_types: ['home', 'recent'] }, age_min: 25, age_range: [28, 65], publisher_platforms: ['facebook'], targeting_automation: { advantage_audience: 1 } }
+      }, cbo ? {} : { daily_budget: c.budget, bid_strategy: 'LOWEST_COST_WITHOUT_CAP' }));
+      s = { id: j.id, name: gmAdsetName(g), effective_status: 'ACTIVE', daily_budget: cbo ? 0 : c.budget, optimization_goal: 'CONVERSATIONS', destination_type: 'MESSENGER' };
+      I.sets.push(s); fresh.set = j.id;
+    }
+    if (s.optimization_goal !== 'CONVERSATIONS' || s.destination_type !== 'MESSENGER') throw new Error('Nhóm "' + s.name + '" đang không tối ưu cuộc trò chuyện Messenger. Đổi tên nhóm đó trên Ads Manager rồi lên lại');
+    return s;
+  }
+  async function gmOne(it) {
+    const step = (k, s) => { it.steps[k] = s; gmRender(); }, fresh = {}, g = GM.run.g;
+    try {
+      it.state = 'run';
+      const old = GM.info.sets.find(x => x.name === gmAdsetName(g)), had = old && ((GM.used[it.p.id] || {}).sets || {})[old.id];
+      if (had) { it.state = 'dup'; it.adId = had; it.adsetId = old.id; return gmRender(); }
+      step('creative', 'run'); const cr = await gmCreative(it.name, it.p); it.cta = cr.cta; step('creative', 'ok');
+      step('adset', 'run'); const s = await gmEnsure(g, fresh); it.adsetId = s.id; step('adset', 'ok');
+      step('ad', 'run'); const ad = await mpost(gcfg().act + '/ads', { name: it.name, adset_id: s.id, creative: { creative_id: cr.id }, status: 'PAUSED' }); step('ad', 'ok');
+      it.adId = ad.id; it.state = 'ok';
+      const u = GM.used[it.p.id] || (GM.used[it.p.id] = { ads: 0, sets: {}, on: false }); u.ads++; u.sets[s.id] = ad.id;
+    } catch (e) {
+      it.state = 'err'; it.msg = e.message || String(e);
+      Object.keys(it.steps).forEach(k => { if (it.steps[k] === 'run') it.steps[k] = 'err'; });
+      const junk = fresh.camp || fresh.set;      // chỉ dọn phần vừa tạo trong lượt này và chưa có quảng cáo
+      if (junk) {
+        try { await mpost(junk, { status: 'DELETED' }); it.msg += ' (đã dọn phần tạo dở)'; } catch (x) { it.msg += ' (chưa dọn được mục ' + junk + ')'; }
+        if (fresh.camp) GM.info = { camp: null, sets: [] }; else GM.info.sets = GM.info.sets.filter(x => x.id !== fresh.set);
+      }
+    }
+    gmRender();
+  }
+  async function gmStart() {
+    if (gmBusy() || (ST.run && !ST.run.done)) return toast('Đang lên ads, chờ lượt này xong', 'err');
+    if (demoMode) return toast('Đang xem thử, không lên quảng cáo thật', 'err');
+    const ps = (GM.posts || []).filter(p => GM.sel.has(p.id) && !p.no); if (!ps.length) return toast('Chưa chọn bài nào', 'err');
+    const names = {};
+    GM.stop = false; GM.view = 'run';
+    GM.run = { at: Date.now(), g: gcfg().groups[GM.grp], done: false, err: '', items: ps.map(p => { let n = gmAdName(p); names[n] = (names[n] || 0) + 1; if (names[n] > 1) n += '_' + names[n]; return { p, name: n, steps: {}, state: 'wait', msg: '' }; }) };
+    let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch (e) { /* trình duyệt không hỗ trợ */ }
+    gmRender();
+    try {
+      const a = await mget(gcfg().act, { fields: 'account_status,name' });
+      if (a.account_status !== 1) throw new Error('Tài khoản ' + (a.name || 'Gomie 1') + ' đang không hoạt động (mã ' + a.account_status + '), kiểm tra trên Ads Manager');
+      await Promise.all([gmReadUsed(), gmReadInfo()]);     // đọc lại ngay trước khi tạo để không lên trùng
+      for (const it of GM.run.items) { if (GM.stop) break; await gmOne(it); if (it.state !== 'dup') await sleep(1500); }
+    } catch (e) { GM.run.err = e.message; }
+    try { lock && lock.release(); } catch (e) { /* bỏ qua */ }
+    GM.run.done = true; GM.view = 'result'; GM.run.items.forEach(i => { if (i.state === 'ok' || i.state === 'dup') GM.sel.delete(i.p.id); });
+    gmRender();
+  }
+  function gmSaveCfg() {
+    const b = +String($('gmBud').value).replace(/\D/g, '') || 0, n = ($('gmCamp').value || '').trim();
+    if (b < 30000) return toast('Ngân sách tối thiểu 30.000đ/ngày', 'err');
+    if (!n) return toast('Tên chiến dịch không được để trống', 'err');
+    LS.set('ao_lenqc_gm', { budget: b, camp: n }); GM.cfgOpen = false; toast('Đã lưu', 'ok'); render(); if (GM.posts) gmLoad();
+  }
+  // Chuyển giữa hai nguồn: Google Sheet (GD) và bài viết có sẵn (Gomie)
+  const srcSeg = () => `<div class="seg" style="margin-bottom:12px"><button data-lq="src" data-s="gd" class="${ST.src === 'gm' ? '' : 'on'}">Google Sheet (GD)</button><button data-lq="src" data-s="gm" class="${ST.src === 'gm' ? 'on' : ''}">Bài viết (Gomie)</button></div>`;
+  const gmSet = () => GM.info && GM.info.sets.find(x => x.name === gmAdsetName(gcfg().groups[GM.grp]));
+  function gmList() {
+    const c = gcfg(), g = c.groups[GM.grp], s = gmSet(), n = GM.sel.size, off = s && s.effective_status !== 'ACTIVE';
+    const post = p => {
+      const u = GM.used[p.id], inSet = u && s && u.sets[s.id], dis = p.no || inSet, on = GM.sel.has(p.id) && !dis;
+      const d = p.at ? new Date(ptime(p.at)).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' }).replace('-', '/') : '';
+      const tag = p.no ? '<span class="pill err">Meta không cho chạy bài này</span>' : inSet ? '<span class="pill live">Đã có trong nhóm này</span>' : u ? `<span class="pill">${u.on ? 'Đang chạy' : 'Đã từng chạy'}</span>` : '';
+      return `<div class="card" style="margin-top:10px;${on ? 'border-color:var(--blue-strong)' : ''}${dis ? ';opacity:.65' : ''}"><label class="row" style="gap:10px;align-items:flex-start">
+        <input type="checkbox" class="chk" data-gmpost="${esc(p.id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''} style="margin-top:22px">
+        <div style="width:64px;height:64px;border-radius:8px;background:var(--secondary);flex:none;overflow:hidden">${/^https:/.test(p.pic || '') ? `<img src="${esc(p.pic)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : ''}</div>
+        <div class="grow" style="min-width:0"><div class="b sm clamp2">${esc(firstLine(p.message))}</div>
+          <div class="xs muted" style="margin-top:3px">${d ? esc(d) + ' · ' + p.like + ' thích · ' + p.cmt + ' bình luận · ' + p.share + ' chia sẻ' : 'ID ' + esc(p.id.split('_')[1] || p.id)}</div>${tag ? '<div style="margin-top:5px">' + tag + '</div>' : ''}</div></label>
+        ${/^https:/.test(p.url || '') ? `<a class="xs" style="color:var(--blue);display:inline-block;margin:6px 0 0 30px" target="_blank" rel="noopener" href="${esc(p.url)}">Xem bài</a>` : ''}</div>`;
+    };
+    return `${srcSeg()}<div class="row between"><div><div class="b lg">Lên ads từ bài viết</div><div class="xs muted">Gomie 1 · mục tiêu cuộc trò chuyện Messenger</div></div><button class="iconbtn" data-lq="gmCfg" aria-label="Cấu hình">⚙️</button></div>
+      ${GM.cfgOpen ? `<div class="card" style="margin-top:12px"><label class="fl" for="gmBud">Ngân sách mỗi nhóm / ngày</label><input id="gmBud" class="field num money" inputmode="numeric" value="${dotFmt(c.budget)}">
+        <div class="hint">Chỉ dùng khi tạo nhóm mới. Nhóm đã có thì chỉnh ở Quản lý QC.</div>
+        <label class="fl" for="gmCamp">Tên chiến dịch</label><input id="gmCamp" class="field" value="${esc(c.camp)}"><div class="hint">Muốn mở đợt thử mới thì đổi tên, app sẽ tạo chiến dịch riêng.</div>
+        <div class="acts"><button class="btn p" data-lq="gmSaveCfg">Lưu</button><button class="btn" data-lq="gmCfg">Đóng</button></div></div>` : ''}
+      <div class="fl" style="margin-top:12px">Tệp khách</div>
+      <div class="seg">${c.groups.map((x, i) => `<button data-lq="gmGrp" data-i="${i}" class="${i === GM.grp ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div>
+      <div class="card" style="margin-top:10px"><div class="b sm">${esc(gmAdsetName(g))}</div><div class="xs muted" style="line-height:1.6">${GM.info ? (s ? 'Nhóm đã có' + (+s.daily_budget ? ' · ' + vnd(+s.daily_budget) + '/ngày' : '') + ' · thêm bài vào nhóm này' : 'Sẽ tạo nhóm mới · ' + vnd(c.budget) + '/ngày') : vnd(c.budget) + '/ngày khi tạo nhóm mới'}<br>Toàn quốc · từ 25 tuổi · Facebook · Advantage+ tự tìm khách</div>${off ? '<div class="xs bad" style="margin-top:4px">Nhóm hoặc chiến dịch đang tắt, cần bật thì quảng cáo mới chạy.</div>' : ''}</div>
+      ${GM.err ? `<div class="banner err" style="margin-top:10px">${esc(GM.err)}</div>` : ''}${GM.note ? `<div class="banner warn" style="margin-top:10px">${esc(GM.note)}</div>` : ''}
+      ${GM.posts ? `<div class="row between" style="margin-top:14px"><b class="sm">Chọn 2–3 bài cho nhóm này</b><span class="xs muted">${n} đã chọn</span></div>${GM.posts.map(post).join('') || '<div class="card empty" style="margin-top:10px">Chưa có bài nào.</div>'}
+        <details class="card" style="margin-top:10px"><summary class="sm">Không thấy bài? Dán ID bài viết</summary><div class="row" style="margin-top:8px"><input id="gmPid" class="field" placeholder="100319988228366_…" autocapitalize="off"><button class="btn" data-lq="gmAdd">Thêm</button></div></details>
+        <details class="card" style="margin-top:10px"><summary class="sm">Lời chào Messenger gợi ý</summary><div class="sm" style="white-space:pre-wrap;margin-top:8px">${esc(GREET)}</div><div class="hint">Quảng cáo từ bài có sẵn không gắn lời chào riêng được. Đặt lời chào này ở page hoặc Pancake.</div><div class="acts"><button class="btn" data-lq="gmCopy">Sao chép</button></div></details>` : ''}
+      <div class="acts" style="margin-top:12px"><button class="btn ${GM.posts ? '' : 'p'} grow" data-lq="gmLoad" ${GM.loading ? 'disabled' : ''}>${GM.loading ? 'Đang đọc bài viết…' : GM.posts ? 'Tải lại' : 'Tải bài viết'}</button>
+        ${GM.posts && n ? `<button class="btn p grow" data-lq="gmRun" ${GM.loading ? 'disabled' : ''}>Lên ${n} quảng cáo</button>` : ''}</div>
+      ${n ? '<div class="xs faint" style="text-align:center;margin-top:8px">Quảng cáo tạo ra để TẠM DỪNG, chưa tiêu tiền</div>' : ''}`;
+  }
+  function gmRunHtml() {
+    const R = GM.run, res = R.done, N = k => R.items.filter(i => i.state === k).length, s = GM.info && GM.info.sets.find(x => x.name === gmAdsetName(R.g));
+    const icon = v => v === 'ok' ? '<span class="good">✓</span>' : v === 'err' ? '<span class="bad">✕</span>' : v === 'run' ? '<span style="color:var(--blue)">…</span>' : '<span class="faint">○</span>';
+    const item = it => `<div class="card" style="margin-top:10px;${it.state === 'err' ? 'border-color:var(--kill-bd);background:var(--kill-bg)' : ''}"><div class="row between" style="gap:8px;align-items:flex-start"><span class="b sm" style="word-break:break-word">${esc(it.name)}</span>${it.state === 'dup' ? '<span class="pill">Đã có</span>' : stateTag(it.state)}</div>
+      ${res || it.state === 'dup' ? '' : `<div class="xs" style="line-height:1.8;margin-top:4px">${GSTEPS.map(([k, l]) => `<div>${icon(it.steps[k])} ${l}</div>`).join('')}</div>`}
+      ${it.state === 'dup' ? '<div class="xs muted" style="margin-top:4px">Bài này đã có quảng cáo trong nhóm, không tạo thêm.</div>' : ''}${it.state === 'err' ? `<div class="sm bad" style="margin-top:4px">${esc(it.msg)}</div>` : ''}
+      ${res && it.state === 'wait' ? '<div class="xs muted" style="margin-top:4px">Chưa chạy.</div>' : ''}
+      ${it.state === 'ok' && !it.cta ? '<div class="xs" style="margin-top:4px;color:#fde68a">Meta không nhận thêm nút nhắn tin cho bài này. Xem trước trên Ads Manager để chắc bấm vào là mở Messenger.</div>' : ''}
+      ${res && it.adId ? `<div class="acts">${it.state === 'ok' ? `<button class="btn p grow" data-lq="activate" data-ad="${esc(it.adId)}">Bật quảng cáo</button>` : ''}<a class="btn grow" style="text-align:center" target="_blank" rel="noopener" href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${esc(gcfg().act.replace('act_', ''))}&selected_adset_ids=${esc(it.adsetId)}&selected_ad_ids=${esc(it.adId)}">Xem trên Ads Manager</a></div>` : ''}</div>`;
+    return `<div class="b lg">${res ? 'Kết quả lên ads' : 'Đang lên ads…'}</div><div class="xs muted">Gomie · ${esc(R.g.name)}${res ? '' : ' · giữ app mở, không khoá màn hình'}</div>
+      ${R.err ? `<div class="banner err" style="margin-top:10px">${esc(R.err)}</div>` : ''}
+      ${res ? `<div class="kgrid" style="margin-top:10px"><div class="kpi"><div class="l">Đã lên</div><div class="v num good">${N('ok')}</div></div><div class="kpi"><div class="l">Lỗi</div><div class="v num ${N('err') ? 'bad' : ''}">${N('err')}</div></div><div class="kpi"><div class="l">Đã có / chưa chạy</div><div class="v num">${N('dup') + N('wait')}</div></div></div>` : ''}
+      ${res && N('ok') ? `<div class="banner info" style="margin-top:10px">Các quảng cáo đang TẠM DỪNG. Bật bài nào thì bài đó bắt đầu chạy${s && +s.daily_budget ? ', cả nhóm dùng chung khoảng ' + vnd(+s.daily_budget) + '/ngày' : ''}.${s && s.effective_status !== 'ACTIVE' ? ' Nhóm hoặc chiến dịch đang tắt, nhớ bật cả hai.' : ''}</div>` : ''}
+      ${R.items.map(item).join('')}
+      <div class="acts" style="margin-top:12px">${res ? '<button class="btn p grow" data-lq="gmBack">Xong</button>' : `<button class="btn grow" data-lq="gmStop" style="color:var(--kill)" ${GM.stop ? 'disabled' : ''}>${GM.stop ? 'Sẽ dừng sau bài này…' : 'Dừng sau bài này'}</button>`}</div>`;
+  }
+  function gmRender() { const el = box(); if (!el || (ST.src !== 'gm' && !gmBusy())) return; el.innerHTML = GM.view === 'list' ? gmList() : gmRunHtml(); }
+  function gmClick(a, b) {
+    if (a === 'src') { ST.src = b.dataset.s; ST.view = 'list'; render(); }
+    else if (a === 'gmGrp') { GM.grp = +b.dataset.i; GM.sel.clear(); render(); }
+    else if (a === 'gmCfg') { GM.cfgOpen = !GM.cfgOpen; render(); }
+    else if (a === 'gmSaveCfg') gmSaveCfg();
+    else if (a === 'gmLoad') gmLoad();
+    else if (a === 'gmAdd') gmAddPost();
+    else if (a === 'gmRun') { b.disabled = true; gmStart(); }
+    else if (a === 'gmStop') { GM.stop = true; gmRender(); }
+    else if (a === 'gmBack') { GM.view = 'list'; render(); }
+    else if (a === 'gmCopy') navigator.clipboard.writeText(GREET).then(() => toast('Đã sao chép lời chào', 'ok')).catch(() => toast('Không sao chép được, hãy bôi đen để chép', 'err'));
+    else return false;
+    return true;
+  }
+  function onChange(ev) {
+    const id = ev.target && ev.target.dataset && ev.target.dataset.gmpost; if (!id) return;
+    if (ev.target.checked) GM.sel.add(id); else GM.sel.delete(id); render();
+  }
   LQ.render = function () {
     const el = box(); if (!el) return;
-    if (!el.dataset.lqBound) { el.addEventListener('click', onClick); el.dataset.lqBound = '1'; }
+    if (!el.dataset.lqBound) { el.addEventListener('click', onClick); el.addEventListener('change', onChange); el.dataset.lqBound = '1'; }
     if (ST.view === 'run' && ST.run && !ST.run.done) return renderRun();
+    if (gmBusy()) return gmRender();
+    if (LQ.proj !== currentProject) { LQ.proj = currentProject; ST.src = currentProject === 'GM' ? 'gm' : 'gd'; }   // mở theo dự án đang xem
     render();
   };
-  LQ.openTemplate = function () { openTpl(); };
+  LQ.openTemplate = function () { if (gmBusy()) return toast('Đang lên ads, chờ lượt này xong', 'err'); ST.src = 'gd'; openTpl(); };
 })();
 </script>
 </body>
