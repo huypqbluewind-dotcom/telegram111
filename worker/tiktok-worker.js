@@ -1,3 +1,4 @@
+// Cloudflare tự cập nhật file này từ nhánh main trên GitHub, không cần dán tay.
 // Cloudflare Worker: cầu nối giữa app Ads Optimizer và TikTok Business API (GMV Max).
 // Token TikTok nằm ở biến bí mật TIKTOK_TOKEN của Worker — không bao giờ nằm trong app.
 //
