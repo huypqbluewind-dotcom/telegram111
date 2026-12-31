@@ -4810,7 +4810,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFi
 
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.3.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.4.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -5327,10 +5327,11 @@ function tikGrade(v, T, floor) {
 }
 const tikNeedAuth = v => (v.st || []).includes('AUTHORIZATION_NEEDED'), tikRejected = v => (v.st || []).some(x => x === 'REJECTED' || x === 'UNAVAILABLE');
 function tikScoreHtml(d, r) {
+  window._tikScore = { camp: r.id, videos: d.videos };
   const be = tikBe(r.accId), T = be || r.roiT, all = tikTot(d.products.map(x => Object.assign({ net: 0, views: 0, follows: 0 }, x)));
   const aov = all.orders ? all.rev / all.orders : 0, floor = Math.max(50000, aov && T ? 2 * aov / T : 100000);
   const row = (v, name, sub) => { const g = tikGrade(v, T, floor), G = TIK_GRADE[g], roi = v.cost ? v.rev / v.cost : 0;
-    return `<div class="bbrow"><div class="sm b"><div class="clamp2">${esc(name)}</div><div class="xs muted" style="font-weight:400;margin-top:2px">${sub}</div></div><div class="sm num" style="text-align:right"><b class="${G[1]}">${G[0]}</b><div class="xs muted">${v.cost ? `${v.orders} đơn · ROI ${v.orders ? roiF(roi) : '0'}<br>chi ${k(v.cost)}` : ''}</div></div></div>`; };
+    return `<div class="bbrow"><div class="sm b"><div class="clamp2">${esc(name)}</div><div class="xs muted" style="font-weight:400;margin-top:2px">${sub}</div></div><div class="sm num" style="text-align:right"><b class="${G[1]}">${G[0]}</b><div class="xs muted">${v.cost ? `${v.orders} đơn · ROI ${v.orders ? roiF(roi) : '0'}<br>chi ${k(v.cost)}` : ''}</div>${g === 'drop' && v.sp && !v.card ? `<button class="btn xs" style="margin-top:6px" data-tikvid="${esc([r.accId, r.id, v.id, 0].join('|'))}">Tắt video</button>` : ''}</div></div>`; };
   const ord = ['push', 'keep', 'drop', 'watch', 'idle'], by = L => L.slice().sort((x, y) => ord.indexOf(tikGrade(x, T, floor)) - ord.indexOf(tikGrade(y, T, floor)) || y.cost - x.cost);
   const vids = by(d.videos), run = vids.filter(v => v.cost > 0), auth = vids.filter(tikNeedAuth), rej = vids.filter(tikRejected), idle = vids.filter(v => !v.cost && !tikNeedAuth(v) && !tikRejected(v));
   const sub = v => [v.acc ? esc(v.acc) : '', v.imp ? 'bấm xem ' + pc1(v.clk / v.imp * 100) : '', v.imp && !v.card ? 'xem 6 giây ' + pc1(v.w6) : ''].filter(Boolean).join(' · ');
@@ -5341,7 +5342,7 @@ function tikScoreHtml(d, r) {
   if (d.cut) h += `<div class="hint">Video chỉ lấy từ 15 sản phẩm tiêu nhiều nhất.</div>`;
   h += `<div class="h2" style="margin-top:14px">Video đang tiêu tiền (${run.length})</div>${run.map(v => row(v, v.title || 'Video ' + v.id.slice(-6), sub(v))).join('') || '<div class="empty">Chưa có video nào tiêu tiền trong kỳ này.</div>'}`;
   if (idle.length) h += `<details style="margin-top:10px"><summary class="sm b">${idle.length} video chưa được chạy ▾</summary>${idle.slice(0, 40).map(v => row(v, v.title || 'Video ' + v.id.slice(-6), esc(v.acc))).join('')}</details>`;
-  return h + '<p class="hint">Đẩy mạnh: từ 3 đơn và ROI cao hơn mức cần đạt 20%. Nên loại: đã tiêu đủ mà chưa có đơn, hoặc ROI dưới 60% mức cần đạt. App chỉ gợi ý, việc loại video hay sản phẩm bạn làm trong TikTok Ads.</p>';
+  return h + '<p class="hint">Đẩy mạnh: từ 3 đơn và ROI cao hơn mức cần đạt 20%. Nên loại: đã tiêu đủ mà chưa có đơn, hoặc ROI dưới 60% mức cần đạt. Video bấm tắt được ngay tại đây, còn sản phẩm thì bạn bỏ trong TikTok Ads.</p>';
 }
 async function openTikProducts(key) {
   const r = tikFind(key), a = r && TIK_ACCOUNTS.find(x => x.id === r.accId); if (!a) return;
@@ -5353,6 +5354,67 @@ async function openTikProducts(key) {
     const j = await tikCall('GET', '/creatives', { advertiser_id: a.id, store_id: a.store, start: R.cur[0], end: R.cur[1], campaign_id: r.id });
     if (box.isConnected) box.innerHTML = tikScoreHtml(j.data, r);
   } catch (e) { if (box.isConnected) box.innerHTML = '<div class="empty bad">' + esc(e.code === 404 ? 'Cần cập nhật Cloudflare Worker để dùng phần này.' : 'Không tải được: ' + e.message) + '</div>'; }
+}
+// ---------- Video của chiến dịch LIVE và sản phẩm tiềm năng ----------
+const TIK_LV = {}, TIK_PT = {};
+function tikLoad(cache, key, view, path, q) {
+  const L = cache[key] = cache[key] || {}; if (L.busy || Date.now() - (L.at || 0) < 10 * 60e3) return L;
+  L.busy = true;
+  setTimeout(async () => {
+    try { L.data = (await tikCall('GET', path, q)).data; L.err = ''; } catch (e) { L.err = e.code === 404 ? 'Cần cập nhật Cloudflare Worker để dùng phần này.' : 'Không tải được: ' + e.message; }
+    L.busy = false; L.at = Date.now(); if (TIK.view === view) renderTik();
+  }, 0);
+  return L;
+}
+/** Chỉ gợi ý tắt khi cả live đang dưới ROI cần đạt, vì TikTok không cho biết đơn đến từ video nào. Mỗi lần tối đa 2 video, tắt xong chờ đủ 3 ngày mới gợi ý tiếp. */
+function tikVidPick(d, T) {
+  const roi = d.cost ? d.rev / d.cost : 0, off = d.off || {}, on = d.videos.filter(v => !off[v.id]), wait = Object.values(off).some(x => Date.now() - x.t < 3 * 864e5);
+  const low = d.cost > 0 && T > 0 && roi < T, min = Math.max(5000, d.vcost * 0.05);
+  return { roi, low, wait, min, on, pick: low && !wait ? on.filter(v => v.old && v.cost >= min).slice(0, 2) : [] };
+}
+function tikLiveVidHtml() {
+  const a = tikAccs()[0], cs = tikRows().filter(r => r.accId === a.id && r.kind !== 'PRODUCT' && (r.on || r.cost > 0)).sort((x, y) => y.on - x.on || y.cost - x.cost).slice(0, 2);
+  return cs.map(c => {
+    const L = tikLoad(TIK_LV, a.id + ':' + c.id, 'live', '/live-videos', { advertiser_id: a.id, campaign_id: c.id }), d = L.data;
+    const head = `<div class="h2" style="margin-top:16px">🎬 Video kéo khách vào live</div>`;
+    if (!d) return head + `<div class="card empty">${esc(L.err || 'Đang tải số từng video…')}</div>`;
+    if (!d.cost) return head + `<div class="card empty">${esc(c.name)}: 3 ngày qua không tiêu tiền.</div>`;
+    const T = tikBe(a.id) || c.roiT, P = tikVidPick(d, T), ids = P.pick.map(v => v.id), nm = v => v.title || 'Video ' + v.id.slice(-6);
+    const row = v => `<div class="bbrow"><div class="sm b"><div class="clamp2">${esc(nm(v))}</div><div class="xs muted" style="font-weight:400;margin-top:2px">chi ${vnd(v.cost)} · ${Math.round(v.cost / (d.vcost || 1) * 100)}% tiền video${v.old ? '' : ' · mới chạy'} · <a href="https://www.tiktok.com/@_/video/${esc(v.id)}" target="_blank" rel="noopener">mở video</a></div></div><button class="btn xs" data-tikvid="${esc([a.id, c.id, v.id, 0].join('|'))}">Tắt</button></div>`;
+    const why = P.wait ? 'Bạn vừa tắt video trong 3 ngày qua. Chờ đủ 3 ngày để thấy kết quả rồi app mới gợi ý tiếp.' : !T ? 'Chưa có ROI cần đạt để so. Nhập biên lãi trong mục Lãi lỗ.' : !P.low ? 'Live đang đạt ROI nên app chưa gợi ý tắt video nào.' : ids.length ? 'Live đang dưới ROI cần đạt. Nên thử tắt video tốn tiền nhất trước:' : 'Live đang dưới ROI cần đạt nhưng chưa có video nào chạy đủ 3 ngày và tiêu đủ ' + vnd(P.min) + ' để gợi ý.';
+    const rest = P.on.filter(v => !ids.includes(v.id)), off = Object.entries(d.off || {});
+    return head + `<div class="card" style="padding:10px 12px"><div class="sm b clamp2">${esc(c.name)}</div><div class="xs muted" style="margin-top:2px">${ddmm(d.start)} đến ${ddmm(d.end)} · chi ${vnd(d.cost)} · ${nf.format(d.orders)} đơn · ROI <b class="${P.low ? 'bad' : 'good'}">${roiF(P.roi)}</b>${T ? ' / cần ' + roiF(T) : ''}</div>
+      <div class="xs muted" style="margin-top:2px">Video tiêu ${vnd(d.vcost)}, chiếu thẳng phiên live ${vnd(d.live)}</div>
+      <div class="banner ${ids.length ? 'warn' : ''}" style="margin-top:8px">${why}</div>${P.pick.map(row).join('')}
+      ${rest.length ? `<details style="margin-top:8px"><summary class="sm b">${ids.length ? 'Video khác' : 'Xem các video đang chạy'} (${rest.length}) ▾</summary>${rest.map(row).join('')}</details>` : ''}
+      ${off.length ? `<details style="margin-top:8px"><summary class="sm b">Đã tắt (${off.length}) ▾</summary>${off.map(([id, x]) => `<div class="bbrow"><div class="sm b"><div class="clamp2">${esc(x.title || 'Video ' + id.slice(-6))}</div><div class="xs muted" style="font-weight:400">tắt lúc ${dateTimeVN(x.t)}</div></div><button class="btn xs" data-tikvid="${esc([a.id, c.id, id, 1].join('|'))}">Thêm lại</button></div>`).join('')}</details>` : ''}
+      <p class="hint" style="margin:8px 0 0">TikTok ghi mọi đơn cho phiên live, không cho biết đơn đến từ video nào. Gợi ý này dựa vào tiền video đã tiêu và kết quả chung của live, chưa chắc video đó kém. Tắt xong xem mục Thay đổi để so 3 ngày trước và sau.</p></div>`;
+  }).join('');
+}
+function tikVidAsk(v) {
+  const [acc, camp, id, on] = v.split('|'), c = tikFind(acc + ':' + camp), L = TIK_LV[acc + ':' + camp] || {}, d = L.data || {}, S = window._tikScore || {};
+  const x = (d.videos || []).find(z => z.id === id) || (S.camp === camp ? (S.videos || []).find(z => z.id === id) : null) || (d.off || {})[id] || {}, title = x.title || 'Video ' + id.slice(-6), add = on === '1';
+  tikConfirm(`${add ? 'Thêm lại' : 'Tắt'} video <b>${esc(title.slice(0, 120))}</b> ${add ? 'vào' : 'khỏi'} chiến dịch <b>${esc(c ? c.name : camp)}</b>?<br><span class="xs muted">Video vẫn còn trên kênh TikTok, chỉ ${add ? 'chạy quảng cáo trở lại' : 'ngừng chạy quảng cáo'}. TikTok cần khoảng 20 phút để áp dụng.</span>`, async () => {
+    try {
+      const j = await tikCall('POST', '/video', { advertiser_id: acc, campaign_id: camp, item_id: id, on: add, title, name: c ? c.name : '', spu: x.sp || x.spu || [] });
+      if (L.data) L.data.off = j.off; if (TIK_LOG[acc]) TIK_LOG[acc].at = 0; closeSheet(); renderTik(); toast((add ? 'Đã thêm lại' : 'Đã tắt') + ' video', 'ok');
+    } catch (e) { closeSheet(); toast('Không đổi được video: ' + e.message, 'err', 6000); }
+  });
+}
+function tikPotentialHtml() {
+  if (TIK.demo) return '';
+  const a = tikAccs()[0], L = tikLoad(TIK_PT, a.id, 'prod', '/potential', { advertiser_id: a.id }), d = L.data, head = '<div class="h2" style="margin-top:16px">🌱 Sản phẩm tiềm năng</div>';
+  if (!d) return head + `<div class="card empty">${esc(L.err || 'Đang tìm sản phẩm…')}</div>`;
+  const pr = tikRows().filter(r => r.kind === 'PRODUCT' && r.on && r.roiT), T = tikBe(a.id) || (pr[0] && pr[0].roiT) || 0;
+  const g = x => x.orders < 3 ? 'few' : x.stock === undefined ? 'run' : !x.ok || x.stock < 20 ? 'stock' : 'run';
+  const row = x => { const av = x.rev / x.orders; return `<div class="bbrow"><div class="sm b"><div class="clamp2">${esc(x.name)}</div><div class="xs muted" style="font-weight:400;margin-top:2px">${x.stock === undefined ? 'chưa rõ tồn kho' : !x.stock ? '<span class="bad">hết hàng</span>' : x.stock < 20 ? `<span class="warn">còn ${x.stock}</span>` : 'còn ' + nf.format(x.stock)}${!x.ok && x.stock ? ' · <span class="bad">chưa chạy quảng cáo được</span>' : ''}${T ? ' · tối đa ' + vnd(av / T) + ' quảng cáo/đơn' : ''}</div></div><div class="sm num" style="text-align:right"><b>${nf.format(x.orders)} đơn</b><div class="xs muted">${k(x.rev)}<br>${k(av)}/đơn</div></div></div>`; };
+  const S = k0 => d.list.filter(x => g(x) === k0), run = S('run'), st = S('stock'), few = S('few');
+  return head + `<div class="card" style="padding:10px 12px"><p class="hint" style="margin:0">Bán được trong live 30 ngày qua mà chưa có trong chiến dịch sản phẩm.${T ? ' Tiền quảng cáo tối đa tính theo ROI cần đạt ' + roiF(T) + '.' : ''}</p>
+    ${d.stock ? '' : '<div class="banner warn" style="margin-top:8px">Chưa lấy được tồn kho từ TikTok' + (d.why ? ': ' + esc(d.why) : '') + '. Kiểm tra hàng trước khi chạy.</div>'}
+    <div class="sm b good" style="margin-top:10px">Nên thử (${run.length})</div>${run.slice(0, 8).map(row).join('') || '<div class="empty">Chưa có sản phẩm nào từ 3 đơn và còn đủ hàng.</div>'}
+    ${st.length ? `<div class="sm b warn" style="margin-top:12px">Nhập thêm hàng rồi mới chạy (${st.length})</div>${st.slice(0, 8).map(row).join('')}` : ''}
+    ${few.length ? `<details style="margin-top:10px"><summary class="sm b">Mới có 1 đến 2 đơn (${few.length}) ▾</summary>${few.slice(0, 15).map(row).join('')}</details>` : ''}
+    <p class="hint" style="margin:8px 0 0">Thêm sản phẩm vào chiến dịch trong TikTok Ads. Đơn trong live gồm cả đơn tự nhiên nên hãy thử với ngân sách nhỏ trước.</p></div>`;
 }
 // ---------- Nhật ký thay đổi và kết quả trước/sau ----------
 const TIK_LOG = {};
@@ -5376,7 +5438,7 @@ function tikLogHtml() {
     else if (!full) v = ['Chờ đủ 3 ngày sau thay đổi' + (B ? ', đã có ' + B.n : ''), 'muted'];
     else { const d = A.rev ? B.rev / A.rev - 1 : 1, t = T(x.id); v = d >= 0.1 && (!t || B.roi >= t) ? ['Tốt hơn: doanh thu tăng ' + Math.round(d * 100) + '%, ROI vẫn đạt', 'good'] : d >= 0.1 ? ['Doanh thu tăng nhưng ROI dưới mức cần đạt', 'warn'] : d <= -0.1 ? ['Kém hơn: doanh thu giảm ' + Math.round(-d * 100) + '%', 'bad'] : ['Gần như không đổi', '']; }
     const cell = (n, f) => `<tr><td>${n}</td><td>${A ? f(A) : '—'}</td><td>${B ? f(B) : '—'}</td></tr>`;
-    return `<div class="card" style="margin-bottom:8px;padding:10px 12px">${head}<div class="sm b" style="margin-top:3px">${x.f === 'budget' ? 'Ngân sách' : 'ROI mục tiêu'} ${val(x, x.a)} → ${val(x, x.b)}</div>
+    return `<div class="card" style="margin-bottom:8px;padding:10px 12px">${head}<div class="sm b" style="margin-top:3px">${x.f === 'vid' ? (x.b ? 'Thêm lại' : 'Tắt') + ' video “' + esc(String(x.a).slice(0, 80)) + '”' : `${x.f === 'budget' ? 'Ngân sách' : 'ROI mục tiêu'} ${val(x, x.a)} → ${val(x, x.b)}`}</div>
       <div class="sm ${v[1]}" style="margin-top:4px">${v[0]}</div>${A || B ? `<table class="tkt num" style="margin-top:4px"><thead><tr><th>Mỗi ngày</th><th>Trước</th><th>Sau</th></tr></thead><tbody>${cell('Chi phí', z => k(z.cost))}${cell('Đơn', z => z.orders.toFixed(1).replace('.', ','))}${cell('Doanh thu', z => k(z.rev))}${cell('ROI', z => z.cost ? roiF(z.roi) : '—')}</tbody></table>` : ''}
       ${x.mix ? '<div class="xs muted" style="margin-top:4px">Có thay đổi khác gần thời điểm này nên khó biết chắc do đâu.</div>' : ''}</div>`;
   }).join('');
@@ -5416,10 +5478,10 @@ function renderTik() {
   h += `<div class="amtabs tkv">${[['all', 'Tổng quan'], ['live', 'Phiên live'], ['prod', 'Sản phẩm' + (nP ? ' <span class="cnt">' + nP + '</span>' : '')], ['be', 'Lãi lỗ'], ['log', 'Thay đổi']].map(([v, l]) => `<button data-tikview="${v}" class="${TIK.view === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if ((TIK.data || []).some(x => x.old)) h += '<div class="banner warn" style="margin-bottom:10px"><b>Cần cập nhật Cloudflare Worker.</b> Worker đang dùng là bản cũ nên chưa có phiên live, chiến dịch sản phẩm và cảnh báo dừng tiêu. Dán lại nội dung file worker/tiktok-worker.js là được.</div>';
   (TIK.data || []).filter(x => x.miss && x.miss.length && tikAccs().some(a => a.id === x.acc.id)).forEach(x => { h += `<div class="banner warn" style="margin-bottom:10px">${esc(x.acc.name)}: chưa tải được ${esc(x.miss.join(', '))}. Bấm làm mới để thử lại.</div>`; });
-  if (TIK.view === 'live') { el.innerHTML = h + (TIK.demo ? '<div class="card empty">Dữ liệu mẫu không có phiên live. Kết nối Worker để xem số thật.</div>' : tikSessionsHtml()); return; }
+  if (TIK.view === 'live') { el.innerHTML = h + (TIK.demo ? '<div class="card empty">Dữ liệu mẫu không có phiên live. Kết nối Worker để xem số thật.</div>' : tikLiveVidHtml() + tikSessionsHtml()); return; }
   if (TIK.view === 'log') { el.innerHTML = h + tikLogHtml(); return; }
   if (TIK.view === 'be') { el.innerHTML = h + tikMarginHtml(rows); return; }
-  if (TIK.view === 'prod') { el.innerHTML = h + tikTable(rows.filter(r => r.kind === 'PRODUCT'), 'Chiến dịch sản phẩm', 'PRODUCT', ptot); return; }
+  if (TIK.view === 'prod') { el.innerHTML = h + tikTable(rows.filter(r => r.kind === 'PRODUCT'), 'Chiến dịch sản phẩm', 'PRODUCT', ptot) + tikPotentialHtml(); return; }
   h += tikStallHtml() + kpis + tikTodayHtml();
   const perAcc = (TIK.data || []).filter(x => tikAccs().some(a => a.id === x.acc.id));
   if (perAcc.length > 1) h += `<div class="card" style="margin-top:10px;padding:8px 12px">${perAcc.map(x => { const t = tikTot(x.cur); return `<div class="bbrow"><div class="sm b">${esc(x.acc.name)}${x.err ? ' <span class="bad xs">· ' + (x.stale ? 'số cũ, ' : '') + esc(x.err) + '</span>' : ''}</div><div class="sm num" style="text-align:right">${vnd(t.cost)} · ${nf.format(t.orders)} đơn · ROI <b>${t.cost ? roiF(t.roi) : '—'}</b></div></div>`; }).join('')}</div>`;
@@ -5565,7 +5627,7 @@ applyNav();
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
   if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikprod],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikprod],[data-tikvid],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -5575,6 +5637,7 @@ document.addEventListener('click', ev => {
   if (ds.accopen !== undefined) { openAccPicker(); return; }
   if (ds.tikshop) { closeSheet(); tikShop(ds.tikshop); return; }
   if (ds.tikview) { TIK.view = ds.tikview; TIK.more = false; renderTik(); return; }
+  if (ds.tikvid !== undefined) { tikVidAsk(ds.tikvid); return; }
   if (ds.tikprod !== undefined) { openTikProducts(ds.tikprod); return; }
   if (ds.tikrange !== undefined) { TIK.range = ds.tikrange; LS.set('ao_tik_range', TIK.range); TIK.more = false; TIK.data = TIK.demo ? null : TIK.data; fetchTik(); return; }
   if (ds.tiksort !== undefined) { const kk = ds.tiksort; TIK.sort = { k: kk, d: TIK.sort.k === kk ? -TIK.sort.d : (kk === 'name' ? 1 : -1) }; renderTik(); return; }

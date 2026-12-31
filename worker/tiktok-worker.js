@@ -18,6 +18,9 @@
 //   GET  /watch?advertiser_id=&store_id=                hôm nay theo giờ + phiên live + phát hiện dừng tiêu sớm
 //   GET  /creatives?advertiser_id=&store_id=&start=&end=&campaign_id=      từng sản phẩm và từng video trong chiến dịch sản phẩm
 //   GET  /changes?advertiser_id=&store_id=              nhật ký đổi ngân sách, ROI, bật/tắt và kết quả trước/sau
+//   GET  /live-videos?advertiser_id=&campaign_id=      3 ngày gần nhất: từng video trong chiến dịch LIVE tốn bao nhiêu
+//   GET  /potential?advertiser_id=                      sản phẩm bán được trong live 30 ngày mà chưa có trong chiến dịch sản phẩm
+//   POST /video   {advertiser_id, campaign_id, item_id, on, title, name, spu}   loại hoặc thêm lại video
 //   POST /status  {advertiser_id, campaign_id, status: "ENABLE"|"DISABLE"}
 //   POST /update  {advertiser_id, campaign_id, budget?, roas_bid?}
 //   Đồng bộ (dữ liệu được mã hoá sẵn trong app, Worker không đọc được):
@@ -169,7 +172,13 @@ async function tg(env, method, body) {
   const x = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_TOKEN + '/' + method, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
   return x.json().catch(() => ({ ok: false, description: 'Telegram trả về dữ liệu lạ' }));
 }
-const setStatus = (env, adv, id, status) => tiktok(env, 'campaign/status/update/', { method: 'POST', body: { advertiser_id: adv, campaign_ids: [id], operation_status: status } });
+// Lệnh cũ campaign/status/update/ ngừng nhận chiến dịch GMV Max từ 28/02/2027. Dùng lệnh mới, lỗi thì mới thử lệnh cũ.
+async function setStatus(env, adv, id, status) {
+  const j = await tiktok(env, 'campaign/gmv_max/status/update/', { method: 'POST', body: { advertiser_id: adv, campaign_id: id, operation_status: status } });
+  if (j.code === 0) return j;
+  const o = await tiktok(env, 'campaign/status/update/', { method: 'POST', body: { advertiser_id: adv, campaign_ids: [id], operation_status: status } });
+  return o.code === 0 ? o : j;
+}
 async function campaignToday(env, u, day) {
   const j = await report(env, u.adv, u.store, day, day, ['campaign_id'], CAMPAIGN_METRICS, { gmv_max_promotion_types: ['LIVE'], campaign_ids: [u.campaign] });
   if (j.code !== 0) throw new Error(j.message || 'TikTok báo lỗi ' + j.code);
@@ -219,6 +228,50 @@ async function changes(env, sh) {
     const mix = log.some(y => y !== x && y.id === x.id && y.f !== 'on' && y.f !== x.f && Math.abs(y.t - x.t) < 3 * 864e5) || log.some(y => y !== x && y.id === x.id && y.f === x.f && Math.abs(y.t - x.t) < 3 * 864e5);
     return Object.assign({}, x, { before: avg(x.id, before), after: after.length ? avg(x.id, after) : null, mix });
   });
+}
+
+// ---------- Video trong chiến dịch LIVE ----------
+// TikTok ghi toàn bộ đơn của chiến dịch LIVE cho phiên live (item_id "-1"), video chỉ có số tiền. Vì vậy trả về cả kết quả chung của chiến dịch để app xét.
+async function liveVideos(env, sh, id) {
+  const end = addDay(vnNow().day, -1), start = addDay(end, -2), F = { campaign_ids: [id] };
+  const c = rowsOf(await report(env, sh.adv, sh.store, start, end, ['campaign_id'], CAMPAIGN_METRICS, { gmv_max_promotion_types: ['LIVE'], campaign_ids: [id] }))[0], m = c ? c.metrics : {};
+  const off = (await getRow(env, 'vid:' + id)).v || {}, res = { start, end, cost: num(m.cost), orders: num(m.orders), rev: num(m.gross_revenue), live: 0, vcost: 0, videos: [], off };
+  const groups = rowsOf(await report(env, sh.adv, sh.store, start, end, ['item_group_id'], ['cost'], F, { page_size: 1000 })).map(x => [String(x.dimensions.item_group_id), num(x.metrics.cost)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 100).map(x => x[0]);
+  if (!groups.length) return res;
+  const items = (a, b) => report(env, sh.adv, sh.store, a, b, ['item_group_id', 'item_id'], ['cost'], { campaign_ids: [id], item_group_ids: groups }, { page_size: 1000 }).then(rowsOf);
+  const by = {};
+  (await items(start, end)).forEach(x => {
+    const k = String(x.dimensions.item_id), v = num(x.metrics.cost); if (k === '-1') { res.live += v; return; }
+    const o = by[k] = by[k] || { id: k, title: '', cost: 0, g: '', top: 0, old: false }; o.cost += v; res.vcost += v; if (v > o.top) { o.top = v; o.g = String(x.dimensions.item_group_id); }
+  });
+  (await items(addDay(start, -11), start)).forEach(x => { const o = by[String(x.dimensions.item_id)]; if (o && num(x.metrics.cost) > 0) o.old = true; });   // đã tiêu từ ngày đầu kỳ trở về trước: chạy đủ 3 ngày
+  const L = Object.values(by).filter(v => v.cost > 0).sort((a, b) => b.cost - a.cost); res.n = L.length; const top = L.slice(0, 12);
+  for (const g of [...new Set(top.map(v => v.g))].slice(0, 6)) rowsOf(await report(env, sh.adv, sh.store, start, end, ['item_id'], ['title', 'cost'], { campaign_ids: [id], item_group_ids: [g] })).forEach(x => { const o = by[String(x.dimensions.item_id)]; if (o && !o.title) o.title = String(x.metrics.title || '').slice(0, 160); });
+  res.videos = top.map(v => ({ id: v.id, title: v.title, cost: v.cost, old: v.old }));
+  return res;
+}
+
+// ---------- Sản phẩm tiềm năng ----------
+async function potential(env, sh) {
+  const end = vnNow().day, start = addDay(end, -29), by = {}, busy = new Set(), res = { start, end, stock: false, list: [] };
+  const all = await campaigns(env, sh, start, end), live = all.filter(c => c.kind === 'LIVE' && c.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, 5);
+  if (!live.length) return res;
+  rowsOf(await report(env, sh.adv, sh.store, start, end, ['item_group_id'], ['product_name', 'cost', 'orders', 'gross_revenue'], { campaign_ids: live.map(c => c.id) }, { page_size: 1000 })).forEach(x => {
+    const k = String(x.dimensions.item_group_id), m = x.metrics, o = by[k] = by[k] || { id: k, name: m.product_name || '', cost: 0, orders: 0, rev: 0 }; o.cost += num(m.cost); o.orders += num(m.orders); o.rev += num(m.gross_revenue);
+  });
+  for (const c of all.filter(x => x.kind === 'PRODUCT' && x.on).slice(0, 5)) rowsOf(await report(env, sh.adv, sh.store, start, end, ['item_group_id'], ['cost'], { campaign_ids: [c.id] }, { page_size: 1000 })).forEach(x => busy.add(String(x.dimensions.item_group_id)));
+  const info = await tiktok(env, 'campaign/gmv_max/info/', { query: { advertiser_id: sh.adv, campaign_id: live[0].id } }), bc = info.code === 0 && (info.data || {}).store_authorized_bc_id;
+  const want = Object.values(by).filter(x => x.orders > 0 && !busy.has(x.id)).sort((a, b) => b.rev - a.rev).slice(0, 40);
+  if (bc) try {
+    for (let i = 0; i < want.length; i += 10) {
+      const j = await tiktok(env, 'store/product/get/', { query: { bc_id: bc, store_id: sh.store, advertiser_id: sh.adv, filtering: { ad_creation_eligible: 'GMV_MAX', item_group_ids: want.slice(i, i + 10).map(x => x.id) }, page_size: 10 } });
+      if (j.code !== 0) throw new Error(j.message);
+      ((j.data || {}).store_products || []).forEach(x => { const o = by[String(x.item_group_id)]; if (o) Object.assign(o, { stock: num(x.quantity), ok: x.status === 'AVAILABLE', busy: x.gmv_max_ads_status === 'OCCUPIED', price: num(x.min_price) }); });
+    }
+    res.stock = true;
+  } catch (e) { res.why = e.message; }
+  res.list = want.filter(x => !x.busy);
+  return res;
 }
 
 // ---------- Báo cáo 8h sáng ----------
@@ -399,14 +452,29 @@ export default {
         const sh = SHOPS.find(x => x.adv === q.get('advertiser_id')); if (!sh) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
         return out(env, { code: 0, data: { since: ((await getRow(env, 'snap:' + sh.adv)).v ? 1 : 0), list: await changes(env, sh) } });
       }
+      if (p === '/live-videos' || p === '/potential') {
+        const sh = SHOPS.find(x => x.adv === q.get('advertiser_id')), id = q.get('campaign_id'); if (!sh || (p === '/live-videos' && !isId(id))) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+        return out(env, { code: 0, data: p === '/potential' ? await potential(env, sh) : await liveVideos(env, sh, id) });
+      }
+      if (p === '/video' && req.method === 'POST') {
+        const b = await req.json(), sh = SHOPS.find(x => x.adv === b.advertiser_id), spu = Array.isArray(b.spu) ? b.spu.map(String) : [];
+        if (!sh || !isId(b.campaign_id) || !isId(b.item_id) || typeof b.on !== 'boolean' || !spu.every(isId) || spu.length > 50) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+        const j = await tiktok(env, 'gmv_max/creative/update/', { method: 'POST', body: { advertiser_id: sh.adv, campaign_id: b.campaign_id, action: b.on ? 'ADD' : 'REMOVE', item_list: [Object.assign({ item_id: b.item_id }, spu.length ? { spu_id_list: spu } : {})] } });
+        if (j.code !== 0) return out(env, j);
+        const title = String(b.title || '').slice(0, 120), key = 'vid:' + b.campaign_id, off = (await getRow(env, key)).v || {};
+        if (b.on) delete off[b.item_id]; else off[b.item_id] = { t: Date.now(), title, spu };
+        await put(env, key, off);
+        await put(env, 'log:' + sh.adv, [{ t: Date.now(), id: b.campaign_id, name: String(b.name || '').slice(0, 120), f: 'vid', a: title || 'Video ' + b.item_id.slice(-6), b: b.on ? 1 : 0 }].concat((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 200));
+        return out(env, { code: 0, off });
+      }
       if (p === '/creatives') {
         const adv = q.get('advertiser_id'), store = q.get('store_id'), start = q.get('start'), end = q.get('end'), id = q.get('campaign_id');
         if (!isId(adv) || !isId(store) || !isDate(start) || !isDate(end) || !isId(id)) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
         const products = rowsOf(await report(env, adv, store, start, end, ['item_group_id'], ['product_name', 'cost', 'orders', 'gross_revenue'], { campaign_ids: [id] })).map(x => ({ id: String(x.dimensions.item_group_id), name: x.metrics.product_name || '', cost: num(x.metrics.cost), orders: num(x.metrics.orders), rev: num(x.metrics.gross_revenue) })).sort((a, b) => b.cost - a.cost);
         const by = {}; let cut = Math.max(0, products.length - 15);
         for (const g of products.slice(0, 15)) rowsOf(await report(env, adv, store, start, end, ['item_id'], CREATIVE_METRICS, { campaign_ids: [id], item_group_ids: [g.id] })).forEach(x => {
-          const m = x.metrics, k = String(x.dimensions.item_id), card = k === '-1', v = by[k] = by[k] || { id: k, title: card ? 'Ảnh và thẻ sản phẩm' : m.title || '', acc: card ? '' : m.tt_account_name || '', card, st: [], cost: 0, orders: 0, rev: 0, imp: 0, clk: 0, w6: 0 };
-          const i = num(m.product_impressions); v.st.push(m.creative_delivery_status); v.cost += num(m.cost); v.orders += num(m.orders); v.rev += num(m.gross_revenue); v.imp += i; v.clk += num(m.product_clicks); v.w6 += num(m.ad_video_view_rate_6s) * i;
+          const m = x.metrics, k = String(x.dimensions.item_id), card = k === '-1', v = by[k] = by[k] || { id: k, title: card ? 'Ảnh và thẻ sản phẩm' : m.title || '', acc: card ? '' : m.tt_account_name || '', card, st: [], sp: [], cost: 0, orders: 0, rev: 0, imp: 0, clk: 0, w6: 0 };
+          const i = num(m.product_impressions); v.st.push(m.creative_delivery_status); v.sp.push(g.id); v.cost += num(m.cost); v.orders += num(m.orders); v.rev += num(m.gross_revenue); v.imp += i; v.clk += num(m.product_clicks); v.w6 += num(m.ad_video_view_rate_6s) * i;
         });
         return out(env, { code: 0, data: { products, cut, videos: Object.values(by).map(v => Object.assign(v, { st: [...new Set(v.st)], w6: v.imp ? v.w6 / v.imp : 0 })).sort((a, b) => b.cost - a.cost || b.rev - a.rev).slice(0, 200) } });
       }
@@ -436,7 +504,7 @@ export default {
       if (p === '/status' && req.method === 'POST') {
         const b = await req.json();
         if (!isId(b.advertiser_id) || !isId(b.campaign_id) || !['ENABLE', 'DISABLE'].includes(b.status)) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
-        return out(env, await tiktok(env, 'campaign/status/update/', { method: 'POST', body: { advertiser_id: b.advertiser_id, campaign_ids: [b.campaign_id], operation_status: b.status } }));
+        return out(env, await setStatus(env, b.advertiser_id, b.campaign_id, b.status));
       }
       if (p === '/update' && req.method === 'POST') {
         const b = await req.json();
