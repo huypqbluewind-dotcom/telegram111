@@ -6707,14 +6707,17 @@ else {
   async function gmReadPosts() {
     const c = gcfg();
     let tok = ''; try { tok = (await mget(c.page, { fields: 'access_token' })).access_token || ''; } catch (e) { /* thử tiếp bằng token đang có */ }
-    const base = 'id,message,created_time,full_picture,permalink_url,status_type,is_published', extra = ',promotable_id,is_eligible_for_promotion,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)';
+    const base = 'id,message,created_time,full_picture,permalink_url,status_type,is_published', extra = ',promotable_id,is_eligible_for_promotion,shares', soc = ',reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)';
     const p = f => Object.assign({ fields: f, limit: 30 }, tok ? { access_token: tok } : {});
-    let j; try { j = await mget(c.page + '/published_posts', p(base + extra)); }
-    catch (e) { if ((e.meta || {}).code !== 100) throw e; j = await mget(c.page + '/published_posts', p(base)); }
+    // Like, bình luận cần thêm quyền pages_read_user_content. Thiếu quyền đó thì vẫn lấy bài, chỉ không có hai số này
+    let j, err; for (const f of [base + extra + soc, base + extra, base]) {
+      try { j = await mget(c.page + '/published_posts', p(f)); break; } catch (e) { err = e; if (![10, 100, 200].includes((e.meta || {}).code)) throw e; }
+    }
+    if (!j) throw err;
     const cnt = x => ((x || {}).summary || {}).total_count || 0;
     return (j.data || []).filter(x => x.is_published !== false && (x.message || x.full_picture)).map(x => ({
       id: x.promotable_id || x.id, message: x.message || '', at: x.created_time, pic: x.full_picture || '', url: x.permalink_url || '',
-      like: cnt(x.reactions), cmt: cnt(x.comments), share: (x.shares || {}).count || 0, no: x.is_eligible_for_promotion === false
+      like: x.reactions ? cnt(x.reactions) : null, cmt: x.comments ? cnt(x.comments) : null, share: (x.shares || {}).count || 0, no: x.is_eligible_for_promotion === false
     }));
   }
   async function gmLoad() {
@@ -6727,7 +6730,7 @@ else {
       try { GM.posts = await gmReadPosts(); }
       catch (e) {
         // Token chỉ có quyền quảng cáo thì không đọc được bài của page → dùng các bài đã từng chạy, bài khác thì dán ID
-        GM.note = 'Chưa đọc được bài mới của page (' + e.message + '). Token cần đủ quyền pages_show_list, pages_read_engagement và pages_read_user_content, và tài khoản phải có vai trò trên page Gomie. Tạm thời app hiện các bài đã từng chạy; bài khác thì dán ID ở dưới.';
+        GM.note = 'Chưa đọc được bài mới của page (' + e.message + '). Token cần đủ quyền pages_show_list và pages_read_engagement, và tài khoản phải có vai trò trên page Gomie. Tạm thời app hiện các bài đã từng chạy; bài khác thì dán ID ở dưới.';
         GM.posts = Object.keys(GM.used).filter(id => id.startsWith(gcfg().page + '_')).map(id => ({ id, message: GM.used[id].message, pic: GM.used[id].pic, url: 'https://www.facebook.com/' + id }));
       }
       const ids = new Set(GM.posts.map(p => p.id)); [...GM.sel].forEach(id => { if (!ids.has(id)) GM.sel.delete(id); });
@@ -6833,7 +6836,7 @@ else {
         <input type="checkbox" class="chk" data-gmpost="${esc(p.id)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''} style="margin-top:22px">
         <div style="width:64px;height:64px;border-radius:8px;background:var(--secondary);flex:none;overflow:hidden">${/^https:/.test(p.pic || '') ? `<img src="${esc(p.pic)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : ''}</div>
         <div class="grow" style="min-width:0"><div class="b sm clamp2">${esc(firstLine(p.message))}</div>
-          <div class="xs muted" style="margin-top:3px">${d ? esc(d) + ' · ' + p.like + ' thích · ' + p.cmt + ' bình luận · ' + p.share + ' chia sẻ' : 'ID ' + esc(p.id.split('_')[1] || p.id)}</div>${tag ? '<div style="margin-top:5px">' + tag + '</div>' : ''}</div></label>
+          <div class="xs muted" style="margin-top:3px">${d ? esc(d) + (p.like == null ? '' : ' · ' + p.like + ' thích · ' + p.cmt + ' bình luận') + ' · ' + p.share + ' chia sẻ' : 'ID ' + esc(p.id.split('_')[1] || p.id)}</div>${tag ? '<div style="margin-top:5px">' + tag + '</div>' : ''}</div></label>
         ${/^https:/.test(p.url || '') ? `<a class="xs" style="color:var(--blue);display:inline-block;margin:6px 0 0 30px" target="_blank" rel="noopener" href="${esc(p.url)}">Xem bài</a>` : ''}</div>`;
     };
     return `${srcSeg()}<div class="row between"><div><div class="b lg">Lên ads từ bài viết</div><div class="xs muted">Gomie 1 · mục tiêu cuộc trò chuyện Messenger</div></div><button class="iconbtn" data-lq="gmCfg" aria-label="Cấu hình">⚙️</button></div>
