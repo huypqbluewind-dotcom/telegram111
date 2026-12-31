@@ -4,6 +4,9 @@
 // Biến cần đặt (Settings → Variables and Secrets của Worker):
 //   TIKTOK_TOKEN  (Secret)  Access token của TikTok Business API
 //   APP_KEY       (Secret)  Mã khóa tự đặt, app gửi kèm mỗi yêu cầu để người lạ không dùng được Worker. Thiếu mã này thì Worker chỉ cho đọc, không cho đổi chiến dịch
+//   TELEGRAM_TOKEN (Secret, tuỳ chọn) Token bot Telegram để báo và tắt/bật chiến dịch
+//   DB            (D1 database binding, cần cho Đồng bộ và Telegram) Bảng được tạo tự động
+//   Cron Trigger  */10 * * * *  (cần cho Telegram) 10 phút kiểm tra một lần
 //   ALLOWED_ORIGIN (tuỳ chọn) Địa chỉ web của app, ví dụ https://tenapp.vercel.app (mặc định cho mọi nơi, vẫn cần APP_KEY)
 //
 // Đường dẫn:
@@ -15,6 +18,11 @@
 //   GET  /watch?advertiser_id=&store_id=                hôm nay theo giờ + phiên live + phát hiện dừng tiêu sớm
 //   POST /status  {advertiser_id, campaign_id, status: "ENABLE"|"DISABLE"}
 //   POST /update  {advertiser_id, campaign_id, budget?, roas_bid?}
+//   Đồng bộ (dữ liệu được mã hoá sẵn trong app, Worker không đọc được):
+//   GET  /sync/state    đã đặt mật khẩu chưa          POST /sync/setup {auth}  đặt mật khẩu (cần APP_KEY)
+//   GET  /sync          lấy bản mới nhất              POST /sync {rev, blob}   ghi, báo 409 nếu máy khác vừa ghi
+//   Telegram:
+//   GET  /tg/state      POST /tg/setup {force?}       POST /tg/rule {...}      POST /tg  (Telegram gọi vào)
 
 const API = 'https://business-api.tiktok.com/open_api/v1.3/';
 
@@ -31,7 +39,7 @@ const DAILY_METRICS = ['cost', 'net_cost', 'orders', 'cost_per_order', 'gross_re
 function cors(env) {
   return {
     'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
-    'Access-Control-Allow-Headers': 'content-type, x-app-key',
+    'Access-Control-Allow-Headers': 'content-type, x-app-key, x-sync-auth',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Max-Age': '86400'
   };
@@ -95,13 +103,165 @@ function findStall(c, hours, rooms, nowMin) {
   return { from, idle, live, left: Math.max(0, c.budget - c.cost), reason: !c.cost ? 'none' : c.budget && c.cost >= c.budget * 0.95 ? 'budget' : 'limit' };
 }
 
+// ---------- Lưu trữ D1: một bảng khoá → giá trị, có số phiên bản để hai máy không ghi đè nhau ----------
+let ready = false;
+async function db(env) {
+  if (!env.DB) throw new Error('Worker chưa nối cơ sở dữ liệu D1 (tên biến là DB)');
+  if (!ready) { await env.DB.prepare('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, rev INTEGER NOT NULL)').run(); ready = true; }
+  return env.DB;
+}
+async function getRow(env, k) { const x = await (await db(env)).prepare('SELECT v, rev FROM kv WHERE k = ?').bind(k).first(); return x ? { v: JSON.parse(x.v), rev: x.rev } : { v: null, rev: 0 }; }
+/** Chỉ ghi khi phiên bản hiện tại đúng là rev. Trả về false nếu đã có nơi khác ghi trước. */
+async function putIf(env, k, v, rev) {
+  const d = await db(env), t = JSON.stringify(v);
+  const q = rev ? d.prepare('UPDATE kv SET v = ?, rev = rev + 1 WHERE k = ? AND rev = ?').bind(t, k, rev) : d.prepare('INSERT INTO kv (k, v, rev) VALUES (?, ?, 1) ON CONFLICT(k) DO NOTHING').bind(k, t);
+  return (await q.run()).meta.changes > 0;
+}
+async function put(env, k, v) { await (await db(env)).prepare('INSERT INTO kv (k, v, rev) VALUES (?, ?, 1) ON CONFLICT(k) DO UPDATE SET v = excluded.v, rev = rev + 1').bind(k, JSON.stringify(v)).run(); }
+async function sha(t) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(x => x.toString(16).padStart(2, '0')).join(''); }
+
+// ---------- Đồng bộ ----------
+async function sync(req, env, p) {
+  if (p === '/sync/state') return out(env, { code: 0, ready: !!(await getRow(env, 'sync:auth')).v });
+  if (p === '/sync/setup' && req.method === 'POST') {
+    if (!env.APP_KEY || req.headers.get('x-app-key') !== env.APP_KEY) return out(env, { code: 401, message: 'Sai mã khóa app' }, 401);
+    const b = await req.json();
+    if (!/^[A-Za-z0-9+/=]{40,60}$/.test(b.auth || '')) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+    await put(env, 'sync:auth', await sha(b.auth));
+    await put(env, 'sync:data', '');   // bản cũ mã hoá bằng mật khẩu cũ, không mở được nữa
+    return out(env, { code: 0 });
+  }
+  if (p !== '/sync') return null;
+  const want = (await getRow(env, 'sync:auth')).v;
+  if (!want) return out(env, { code: 404, message: 'Chưa đặt mật khẩu đồng bộ' }, 404);
+  if (await sha(req.headers.get('x-sync-auth') || '') !== want) return out(env, { code: 401, message: 'Sai mật khẩu đồng bộ' }, 401);
+  if (req.method === 'POST') {
+    const b = await req.json();
+    if (typeof b.blob !== 'string' || !b.blob || b.blob.length > 900000 || !(b.rev >= 0)) return out(env, { code: 400, message: 'Dữ liệu đồng bộ không hợp lệ hoặc quá lớn' }, 400);
+    if (await putIf(env, 'sync:data', b.blob, b.rev)) return out(env, { code: 0, rev: b.rev + 1 });
+    const c = await getRow(env, 'sync:data');
+    return out(env, { code: 409, message: 'Máy khác vừa ghi', rev: c.rev, blob: c.v || '' }, 409);
+  }
+  const c = await getRow(env, 'sync:data');
+  return out(env, { code: 0, rev: c.rev, blob: c.v || '' });
+}
+
+// ---------- Telegram: báo khi buổi sáng tiêu mà không ra đơn, bấm nút để tắt, đến giờ tự bật lại ----------
+const RULE = { on: true, adv: '7565089197942472720', store: '7495989448521320840', campaign: '1881542884741137', name: 'camp Huy', spend: 50000, before: 720, back: 810 };   // before, back: phút trong ngày (12h, 13h30)
+const hm = m => Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0');
+const vnd = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '.') + 'đ';
+const vnNow = () => { const t = new Date(Date.now() + VN).toISOString(); return { day: t.slice(0, 10), min: +t.slice(11, 13) * 60 + +t.slice(14, 16) }; };
+const getRule = async env => Object.assign({}, RULE, (await getRow(env, 'tg:rule')).v);
+async function tg(env, method, body) {
+  const x = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_TOKEN + '/' + method, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  return x.json().catch(() => ({ ok: false, description: 'Telegram trả về dữ liệu lạ' }));
+}
+const setStatus = (env, adv, id, status) => tiktok(env, 'campaign/status/update/', { method: 'POST', body: { advertiser_id: adv, campaign_ids: [id], operation_status: status } });
+async function campaignToday(env, u, day) {
+  const j = await report(env, u.adv, u.store, day, day, ['campaign_id'], CAMPAIGN_METRICS, { gmv_max_promotion_types: ['LIVE'], campaign_ids: [u.campaign] });
+  if (j.code !== 0) throw new Error(j.message || 'TikTok báo lỗi ' + j.code);
+  const m = (((j.data || {}).list || []).find(x => String(x.dimensions.campaign_id) === u.campaign) || {}).metrics;
+  return m ? { on: m.operation_status === 'ENABLE', cost: num(m.cost), orders: num(m.orders) } : null;
+}
+/** Bật lại chiến dịch do bot tắt. Thành công thì mới xoá dấu, lỗi thì lần sau thử tiếp. */
+async function turnOn(env, chat, off, why) {
+  const j = await setStatus(env, off.adv, off.campaign, 'ENABLE');
+  if (j.code === 0) { await put(env, 'tg:off', null); await tg(env, 'sendMessage', { chat_id: chat, text: '✅ Đã bật lại ' + off.name + why + '.' }); return true; }
+  if (!off.warned) { await put(env, 'tg:off', Object.assign({}, off, { warned: true })); await tg(env, 'sendMessage', { chat_id: chat, text: '❗ Chưa bật lại được ' + off.name + ': ' + (j.message || 'lỗi ' + j.code) + '. Bot sẽ thử lại sau 10 phút, bạn nên kiểm tra trên TikTok Ads.' }); }
+  return false;
+}
+async function tick(env) {
+  if (!env.TELEGRAM_TOKEN || !env.TIKTOK_TOKEN || !env.DB) return;
+  const chat = (await getRow(env, 'tg:chat')).v; if (!chat) return;
+  const n = vnNow(), off = (await getRow(env, 'tg:off')).v;
+  if (off && (n.day > off.day || n.min >= off.back)) { await turnOn(env, chat, off, ' theo lịch ' + hm(off.back)); return; }
+  const u = await getRule(env);
+  if (!u.on || off || n.min < 360 || n.min >= u.before) return;
+  if ((await getRow(env, 'tg:asked')).v === n.day) return;   // mỗi ngày chỉ hỏi một lần
+  const c = await campaignToday(env, u, n.day);
+  if (!c || !c.on || c.cost < u.spend || c.orders > 0) return;
+  const m = await tg(env, 'sendMessage', { chat_id: chat, text: `⚠️ ${u.name} đã tiêu ${vnd(c.cost)} mà chưa có đơn.\n\nSố TikTok có thể về trễ, bạn xem live có đơn mới không trước khi tắt.`,
+    reply_markup: { inline_keyboard: [[{ text: 'Tắt, ' + hm(u.back) + ' bật lại', callback_data: 'off:' + n.day }], [{ text: 'Để chạy tiếp', callback_data: 'keep:' + n.day }]] } });
+  if (m.ok) await put(env, 'tg:asked', n.day);
+}
+async function onTelegram(env, x) {
+  const msg = x.message, cb = x.callback_query;
+  if (msg && msg.chat && msg.chat.type === 'private') {
+    const code = (/^\/start ([a-f0-9]{32})$/.exec(msg.text || '') || [])[1], pair = code && (await getRow(env, 'tg:pair')).v;
+    if (pair && pair.code === code && Date.now() < pair.until) {
+      await put(env, 'tg:pair', null); await put(env, 'tg:chat', msg.chat.id);
+      const u = await getRule(env);
+      await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ Đã nối với Ads Optimizer.\n\nTrước ${hm(u.before)}, nếu ${u.name} tiêu từ ${vnd(u.spend)} mà chưa có đơn, bot sẽ hỏi bạn có muốn tắt không.` });
+    }
+    return;
+  }
+  if (!cb) return;
+  const chat = (await getRow(env, 'tg:chat')).v, say = (text, alert) => tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text, show_alert: !!alert });
+  if (!chat || String(cb.from.id) !== String(chat)) { await say('Bạn không có quyền dùng nút này', true); return; }
+  const [act, day] = String(cb.data || '').split(':'), n = vnNow(), u = await getRule(env);
+  const edit = (text, kb) => cb.message ? tg(env, 'editMessageText', { chat_id: chat, message_id: cb.message.message_id, text, reply_markup: { inline_keyboard: kb || [] } }) : null;
+  if (act === 'keep') { await edit('👌 ' + u.name + ' chạy tiếp. Hôm nay bot không hỏi lại nữa.'); await say(''); return; }
+  if (act === 'off') {
+    if (day !== n.day || n.min >= u.back) { await edit('Nút này đã hết hạn, ' + u.name + ' không thay đổi.'); await say('Nút đã hết hạn'); return; }
+    if ((await getRow(env, 'tg:off')).v) { await say('Đã tắt rồi'); return; }
+    // Ghi dấu trước khi tắt: lỡ đứt giữa chừng thì vẫn được bật lại
+    await put(env, 'tg:off', { day: n.day, adv: u.adv, campaign: u.campaign, name: u.name, back: u.back });
+    const j = await setStatus(env, u.adv, u.campaign, 'DISABLE');
+    if (j.code !== 0) { await put(env, 'tg:off', null); await say('Chưa tắt được: ' + (j.message || j.code), true); return; }
+    await edit(`⏸ Đã tắt ${u.name} lúc ${hm(n.min)}. Bot sẽ tự bật lại lúc ${hm(u.back)}.`, [[{ text: 'Bật lại ngay', callback_data: 'on:' + n.day }]]); await say('Đã tắt');
+    return;
+  }
+  if (act === 'on') {
+    const off = (await getRow(env, 'tg:off')).v;
+    if (off) { if (!await turnOn(env, chat, off, '')) { await say('Chưa bật được', true); return; } await edit('▶️ ' + off.name + ' đã được bật lại.'); }
+    await say(off ? 'Đã bật lại' : 'Chiến dịch đã được bật rồi');
+  }
+}
+async function telegram(req, env, p, origin) {
+  if (p === '/tg/state') { const chat = (await getRow(env, 'tg:chat')).v; return out(env, { code: 0, token: !!env.TELEGRAM_TOKEN, paired: !!chat, off: (await getRow(env, 'tg:off')).v, rule: await getRule(env) }); }
+  if (req.method !== 'POST') return null;
+  const b = await req.json().catch(() => ({}));
+  if (p === '/tg/rule') {
+    const u = await getRule(env), int = (v, a, z) => Number.isInteger(v) && v >= a && v <= z;
+    if (typeof b.on !== 'boolean' || !int(b.spend, 1000, 100000000) || !int(b.before, 420, 1380) || !int(b.back, 420, 1410) || b.back < b.before) return out(env, { code: 400, message: 'Giờ bật lại phải sau giờ kết thúc kiểm tra, số tiền từ 1.000đ' }, 400);
+    await put(env, 'tg:rule', { on: b.on, spend: b.spend, before: b.before, back: b.back });
+    return out(env, { code: 0, rule: Object.assign(u, { on: b.on, spend: b.spend, before: b.before, back: b.back }) });
+  }
+  if (p === '/tg/setup') {
+    if (!env.TELEGRAM_TOKEN) return out(env, { code: 400, message: 'Worker chưa có TELEGRAM_TOKEN' }, 400);
+    await db(env);
+    const me = await tg(env, 'getMe'), hook = await tg(env, 'getWebhookInfo'), url = origin + '/tg';
+    if (!me.ok) return out(env, { code: 400, message: 'Token bot Telegram không đúng' }, 400);
+    const cur = (hook.result || {}).url || '';
+    if (cur && cur !== url && !b.force) return out(env, { code: 409, message: 'Bot @' + me.result.username + ' đang nối với ' + new URL(cur).host + '. Nối sang đây thì việc cũ của bot sẽ ngừng.' }, 409);
+    const s = await tg(env, 'setWebhook', { url, secret_token: await sha('tg:' + env.APP_KEY), allowed_updates: ['message', 'callback_query'] });
+    if (!s.ok) return out(env, { code: 400, message: 'Telegram: ' + s.description }, 400);
+    const code = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+    await put(env, 'tg:pair', { code, until: Date.now() + 15 * 60e3 });
+    return out(env, { code: 0, link: 'https://t.me/' + me.result.username + '?start=' + code, bot: me.result.username });
+  }
+  return null;
+}
+
 export default {
+  async scheduled(ev, env, ctx) { ctx.waitUntil(tick(env)); },
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
-    if (!env.TIKTOK_TOKEN) return out(env, { code: 500, message: 'Worker chưa có TIKTOK_TOKEN' }, 500);
-    if (env.APP_KEY && req.headers.get('x-app-key') !== env.APP_KEY) return out(env, { code: 401, message: 'Sai mã khóa app' }, 401);
     const u = new URL(req.url), p = u.pathname.replace(/\/+$/, ''), q = u.searchParams;
     try {
+      if (p === '/tg' && req.method === 'POST') {   // Telegram gọi vào, xác thực bằng mã bí mật đã đặt khi nối bot
+        if (!env.APP_KEY || !env.TELEGRAM_TOKEN || req.headers.get('x-telegram-bot-api-secret-token') !== await sha('tg:' + env.APP_KEY)) return new Response('', { status: 403 });
+        await onTelegram(env, await req.json()); return new Response('ok');
+      }
+      if (p === '/sync' || p.startsWith('/sync/')) { const a = await sync(req, env, p); if (a) return a; }
+    } catch (e) { return out(env, { code: 500, message: 'Lỗi Worker: ' + e.message }, 500); }
+    if (!env.TIKTOK_TOKEN) return out(env, { code: 500, message: 'Worker chưa có TIKTOK_TOKEN' }, 500);
+    if (env.APP_KEY && req.headers.get('x-app-key') !== env.APP_KEY) return out(env, { code: 401, message: 'Sai mã khóa app' }, 401);
+    try {
+      if (p.startsWith('/tg/')) {
+        if (!env.APP_KEY) return out(env, { code: 403, message: 'Worker chưa đặt APP_KEY' }, 403);
+        const a = await telegram(req, env, p, u.origin); if (a) return a;
+      }
       if (p === '/ping') {
         const ids = (q.get('advertiser_ids') || '').split(',').filter(isId);
         if (!ids.length) return out(env, { code: 400, message: 'Thiếu advertiser_ids' }, 400);

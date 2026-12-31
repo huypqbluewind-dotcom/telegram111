@@ -808,11 +808,25 @@ const GRAPH = 'https://graph.facebook.com/' + API_VER + '/';
 // ---------- storage an toàn ----------
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  set(k, v) { this.setRaw(k, JSON.stringify(v)); },
   raw(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-  setRaw(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
-  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  setRaw(k, v) { try { const o = localStorage.getItem(k); localStorage.setItem(k, v); if (o !== v) syncMark(k); } catch (e) {} },
+  del(k) { try { const o = localStorage.getItem(k); localStorage.removeItem(k); if (o !== null) syncMark(k); } catch (e) {} }
 };
+
+// ---------- đồng bộ giữa các máy ----------
+// Mật khẩu được đổi thành 2 phần ngay trên máy: một phần để Worker nhận ra bạn, một phần để mã hoá. Worker chỉ giữ bản đã mã hoá.
+const SYNC_URL = 'https://ads-tiktok-bridge.quanghuymkt79.workers.dev';
+const SYNC_LOGS = ['ao_log', 'ao_budget_history'];   // gộp từ mọi máy, không ghi đè
+const SYNC_KEYS = ['meta_access_token', 'ao_tik', 'ao_lenqc', 'ao_settings', 'ao_tik_margin', 'ao_tik_sel', 'ao_accsel', 'ao_nav', 'ao_projvis', 'ao_snooze', 'ao_cooldown', 'ao_log_cut'].concat(SYNC_LOGS);
+const SYNC = { busy: false, again: false, timer: 0, at: 0, err: '', pending: false };
+function syncCfg() { const c = LS.get('ao_sync', null); return c && c.auth && c.key && c.url ? c : null; }
+function syncMark(k) {
+  if (!SYNC_KEYS.includes(k)) return;
+  const m = LS.get('ao_sync_meta', {}) || {}; m[k] = Math.max(Date.now(), ...Object.values(m).map(x => x + 1));
+  try { localStorage.setItem('ao_sync_meta', JSON.stringify(m)); } catch (e) {}
+  if (syncCfg()) { clearTimeout(SYNC.timer); SYNC.timer = setTimeout(() => syncNow(), 1500); }
+}
 
 // ---------- cài đặt ----------
 const DEFAULT_SETTINGS = {
@@ -3149,7 +3163,7 @@ function renderNoToken() {
   $('healthCard').innerHTML = `<div class="card" style="text-align:center;padding:22px 16px">
     <div style="font-size:34px">🔑</div><div class="b lg" style="margin-top:6px">Kết nối tài khoản quảng cáo</div>
     <p class="hint" style="font-size:13px">Dán Meta Access Token (quyền <b>ads_read</b> + <b>ads_management</b>) để app đọc số liệu và thực hiện lệnh tắt/tăng/giảm.</p>
-    <div class="acts" style="justify-content:center"><button class="btn p" data-tab="set">Nhập token</button><button class="btn" data-act="startDemo">Xem thử bằng dữ liệu mẫu</button></div></div>`;
+    <div class="acts" style="justify-content:center"><button class="btn p" data-tab="set">Đăng nhập đồng bộ hoặc nhập token</button><button class="btn" data-act="startDemo">Xem thử bằng dữ liệu mẫu</button></div></div>`;
   $('chipsBox').innerHTML = ''; $('recList').innerHTML = ''; $('okBox').innerHTML = '';
 }
 
@@ -4712,7 +4726,7 @@ async function copyTSV() {
 }
 
 // ---------- SAO LƯU & KHÔI PHỤC ----------
-const BK_SKIP = ['ao_cache', 'ao_thumbs', 'ao_team_act', 'ao_rl', 'ao_accinfo', 'ao_alerted', 'ao_project'];   // tạm thời, tải lại được
+const BK_SKIP = ['ao_sync', 'ao_sync_meta', 'ao_cache', 'ao_thumbs', 'ao_team_act', 'ao_rl', 'ao_accinfo', 'ao_alerted', 'ao_project'];   // tạm thời, tải lại được
 const BK_SECRET = ['meta_access_token', 'ao_tik', 'ao_lenqc'];                                                  // có token / mã khoá → chỉ lưu khi đặt mật khẩu
 const BK = { file: null };
 const b64 = u => { let t = ''; new Uint8Array(u).forEach(x => { t += String.fromCharCode(x); }); return btoa(t); }, unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
@@ -4793,7 +4807,139 @@ async function bkLoad(skip) {
 }
 document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFile' && e.target.files[0]) bkRead(e.target.files[0]); });
 
+// ---------- ĐỒNG BỘ ----------
+async function syncDerive(pass) {
+  const m = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode('ads-optimizer-sync-v1'), iterations: 600000, hash: 'SHA-256' }, m, 512);
+  return { auth: b64(b.slice(0, 32)), key: b64(b.slice(32)) };
+}
+const syncKey = c => crypto.subtle.importKey('raw', unb64(c.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function syncSeal(c, o) { const iv = crypto.getRandomValues(new Uint8Array(12)); return b64(iv) + '.' + b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await syncKey(c), new TextEncoder().encode(JSON.stringify(o)))); }
+async function syncUnseal(c, t) { if (!t) return {}; const [iv, ct] = t.split('.'); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await syncKey(c), unb64(ct)))); }
+async function syncCall(c, path, body, headers) {
+  let x; try { x = await fetch(c.url + path, { method: body ? 'POST' : 'GET', headers: Object.assign({ 'content-type': 'application/json', 'x-sync-auth': c.auth || '' }, headers), body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }); } catch (e) { throw new Error('Không có mạng hoặc không gọi được Worker'); }
+  const j = await x.json().catch(() => ({ code: x.status, message: 'Lỗi ' + x.status }));
+  if (j.code !== 0 && j.code !== 409) throw Object.assign(new Error(j.message || 'Lỗi ' + x.status), { code: j.code });
+  return j;
+}
+/** Gộp bản trên mạng với máy này: mục nào sửa sau thì thắng, nhật ký thì gộp. join = máy mới đăng nhập, ưu tiên bản trên mạng. */
+function syncMerge(doc, join) {
+  const meta = LS.get('ao_sync_meta', {}) || {}, changed = [], put = {}; let dirty = false;
+  const next = Object.assign({}, doc), cut = Math.max(+LS.get('ao_log_cut', 0) || 0, +((doc.ao_log_cut || {}).v) || 0);   // đã xoá nhật ký ở một máy thì máy khác không đưa lại
+  SYNC_KEYS.forEach(k2 => {
+    const d = doc[k2], v = LS.raw(k2), t = meta[k2] || 0;
+    if (!d) { if (v !== null) { next[k2] = { t: t || Date.now(), v }; meta[k2] = next[k2].t; dirty = true; } return; }
+    if (SYNC_LOGS.includes(k2) && v !== null && d.v !== null && d.v !== v) {
+      let a, b; try { a = JSON.parse(v); b = JSON.parse(d.v); } catch (e) { a = b = null; }
+      if (Array.isArray(a) && Array.isArray(b)) {
+        const by = new Map(), id = e => k2 === 'ao_log' ? String(e.id) : e.id + '|' + e.ts;
+        a.concat(b).forEach(e => { if (!e || (k2 === 'ao_log' && e.ts <= cut)) return; const o = by.get(id(e)); if (!o || (e.undone && !o.undone)) by.set(id(e), e); });
+        const z = JSON.stringify([...by.values()].sort((x, y) => y.ts - x.ts).slice(0, 300));
+        if (z !== v) { put[k2] = z; changed.push(k2); }
+        if (z !== d.v) { next[k2] = { t: Math.max(t, d.t) + 1, v: z }; dirty = true; }
+        meta[k2] = next[k2].t; return;
+      }
+    }
+    if (join || d.t > t) { if (d.v !== v) { put[k2] = d.v; changed.push(k2); } meta[k2] = d.t; }
+    else if (t > d.t) { if (d.v !== v) { next[k2] = { t, v }; dirty = true; } else meta[k2] = d.t; }
+  });
+  return { next, meta, put, changed, dirty };
+}
+async function syncNow(join) {
+  const c = syncCfg(); if (!c) return [];
+  if (SYNC.busy) { SYNC.again = true; return []; }
+  SYNC.busy = true; let all = [];
+  try {
+    let j = await syncCall(c, '/sync');
+    for (let i = 0; i < 5; i++) {
+      const doc = await syncUnseal(c, j.blob), m = syncMerge(doc, join && i === 0);
+      Object.entries(m.put).forEach(([k2, v]) => { if (v === null) localStorage.removeItem(k2); else localStorage.setItem(k2, v); });
+      localStorage.setItem('ao_sync_meta', JSON.stringify(m.meta)); all = all.concat(m.changed);
+      if (!m.dirty) break;
+      const w = await syncCall(c, '/sync', { rev: j.rev, blob: await syncSeal(c, m.next) });
+      if (w.code === 0) break;
+      j = w; if (i === 4) throw new Error('Nhiều máy đang ghi cùng lúc, sẽ thử lại sau');
+    }
+    SYNC.at = Date.now(); SYNC.err = '';
+  } catch (e) { SYNC.err = e.code === 401 ? 'Mật khẩu đồng bộ đã đổi. Hãy đăng xuất rồi đăng nhập lại.' : e.name === 'OperationError' ? 'Không mở được dữ liệu đồng bộ. Hãy đăng nhập lại.' : e.message; }
+  finally { SYNC.busy = false; }
+  syncDraw();
+  if (all.length && !join) syncApply(all);
+  if (SYNC.again) { SYNC.again = false; clearTimeout(SYNC.timer); SYNC.timer = setTimeout(() => syncNow(), 800); }
+  return all;
+}
+/** Có thay đổi từ máy khác: nạp lại trang khi bạn không đang làm dở việc gì. */
+function syncApply(keys) { if (keys && keys.every(x => SYNC_LOGS.includes(x))) return; SYNC.pending = true; syncReload(); }
+function syncReload() {
+  if (!SYNC.pending || SYNC.busy || !$('ov').classList.contains('hidden') || ['set', 'lenqc'].includes(currentTab) || demoMode) return;
+  SYNC.pending = false; location.reload();
+}
+function syncStart() {
+  if (WIDGET_RUN) return;
+  syncNow();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+  setInterval(() => { if (document.hidden) return; if (SYNC.pending) syncReload(); else if (Date.now() - SYNC.at > 60e3) syncNow(); }, 15e3);
+}
+function syncHtml() { return `<div class="h2">🔄 Đồng bộ các máy</div><div class="card" id="syncCard">${syncBody()}</div>`; }
+function syncDraw() { const c = $('syncCard'); if (c && !c.contains(document.activeElement)) c.innerHTML = syncBody(); }
+function syncBody() {
+  if (syncCfg()) return `<div class="b sm">${SYNC.err ? '<span class="bad">' + esc(SYNC.err) + '</span>' : '<span class="good">✓ Đang đồng bộ</span>' + (SYNC.at ? ' · lần cuối ' + hhmm(SYNC.at) : '')}</div>
+    <div class="hint">Token Meta, kết nối TikTok, mục tiêu, biên lãi và nhật ký tự giống nhau trên mọi máy đã đăng nhập.</div>
+    <div class="acts"><button class="btn" data-act="syncNow">Đồng bộ ngay</button><button class="btn ghost" data-act="syncOut">Đăng xuất máy này</button></div>`;
+  const first = !!tikCfg().key;
+  return `<div class="hint" style="margin:0 0 6px">Gõ mật khẩu một lần trên mỗi máy, sau đó mọi cài đặt tự giống nhau.</div>
+    <label class="fl">Mật khẩu đồng bộ</label><input id="syncPass" class="field" type="password" autocomplete="current-password" placeholder="Ít nhất 12 ký tự">
+    <div id="syncMsg" class="hint" style="margin-top:6px"></div>
+    <div class="acts"><button class="btn p" data-act="syncIn">Đăng nhập</button>${first ? '<button class="btn" data-act="syncSetup">Đặt mật khẩu mới</button>' : ''}</div>
+    <div class="hint">${first ? 'Lần đầu dùng: gõ mật khẩu bạn muốn rồi bấm “Đặt mật khẩu mới”. Quên mật khẩu cũng làm lại bằng nút này.' : 'Chưa từng đặt mật khẩu? Hãy đặt trên máy đã kết nối TikTok.'}</div>`;
+}
+async function syncJoin(setup) {
+  const el = $('syncPass'), msg = $('syncMsg'), pass = el ? el.value : ''; if (!el) return;
+  const bad = t => { msg.innerHTML = '<span class="bad">' + esc(t) + '</span>'; };
+  if (pass.length < 12) return bad('Mật khẩu cần ít nhất 12 ký tự.');
+  if (setup && !setup.sure) {
+    msg.textContent = 'Đang kiểm tra…';
+    try { const st = await syncCall({ url: tikCfg().url || SYNC_URL }, '/sync/state'); if (st.ready && window._syncSure !== pass) { window._syncSure = pass; return bad('Đã có mật khẩu đồng bộ. Đặt lại thì các máy khác phải đăng nhập lại và dùng cài đặt của máy này. Bấm “Đặt mật khẩu mới” lần nữa để xác nhận.'); } } catch (e) { return bad(e.code === 404 || e.code === 401 ? 'Cần cập nhật Cloudflare Worker trước.' : e.message); }
+  }
+  msg.textContent = 'Đang xử lý…';
+  try {
+    const c = Object.assign({ url: setup ? tikCfg().url || SYNC_URL : SYNC_URL }, await syncDerive(pass));
+    if (setup) await syncCall(c, '/sync/setup', { auth: c.auth }, { 'x-app-key': tikCfg().key });
+    else await syncCall(c, '/sync');   // sai mật khẩu thì dừng ở đây, chưa lưu gì
+    LS.set('ao_sync', c); window._syncSure = null; el.blur();
+    const ch = await syncNow(!setup);
+    if (SYNC.err) { const e = SYNC.err; LS.del('ao_sync'); syncDraw(); return $('syncMsg') && ($('syncMsg').innerHTML = '<span class="bad">' + esc(e) + '</span>'); }
+    toast('Đã bật đồng bộ', 'ok'); if (ch.length) setTimeout(() => location.reload(), 700); else renderSettings();
+  } catch (e) { bad(e.code === 404 ? 'Chưa đặt mật khẩu đồng bộ. Hãy đặt trên máy đã kết nối TikTok.' : e.message); }
+}
+// ---------- TELEGRAM: hỏi tắt chiến dịch khi buổi sáng tiêu mà không ra đơn ----------
+const tmIn = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'), tmOut = t => { const a = String(t || '').split(':'); return a.length > 1 ? +a[0] * 60 + +a[1] : NaN; };
+function tgHtml() { return tikCfg().key ? '<div class="h2">🔔 Telegram cho camp Huy</div><div class="card" id="tgBox"><div class="hint">Đang kiểm tra…</div></div>' : ''; }
+async function tgLoad(note) {
+  if (!$('tgBox')) return;
+  try {
+    const s = await tikCall('GET', '/tg/state'), u = s.rule; if (!$('tgBox')) return;
+    $('tgBox').innerHTML = `<div class="b sm">${s.paired ? '<span class="good">✓ Đã nối Telegram</span>' : s.token ? 'Chưa nối Telegram' : '<span class="bad">Worker chưa có TELEGRAM_TOKEN</span>'}${s.off ? ' · đang tắt, bật lại ' + tikHM(s.off.back) : ''}</div>
+      <div class="hint">Khoảng 10 phút kiểm tra một lần. Camp tiêu quá mức mà chưa có đơn thì bot nhắn bạn, bấm nút mới tắt, đến giờ bot tự bật lại.</div>
+      <label class="row" style="gap:8px;margin-top:10px"><input type="checkbox" class="chk" id="tgOn" ${u.on ? 'checked' : ''}> <span class="sm">Bật quy tắc này</span></label>
+      <label class="fl">Tiêu từ (đ) mà chưa có đơn</label><input id="tgSpend" class="field num money" inputmode="numeric" value="${dotFmt(u.spend)}">
+      <label class="fl">Chỉ kiểm tra trước</label><input id="tgBefore" class="field" type="time" value="${tmIn(u.before)}">
+      <label class="fl">Tự bật lại lúc</label><input id="tgBack" class="field" type="time" value="${tmIn(u.back)}">
+      <div id="tgMsg" class="hint" style="margin-top:6px">${note || ''}</div>
+      <div class="acts"><button class="btn p" data-act="tgSave">Lưu quy tắc</button>${s.token ? `<button class="btn" data-act="tgPair">${s.paired ? 'Nối lại bot' : 'Nối bot Telegram'}</button>` : ''}</div>`;
+  } catch (e) { if ($('tgBox')) $('tgBox').innerHTML = '<div class="hint">' + esc(e.code === 404 ? 'Cần cập nhật Cloudflare Worker để dùng phần này.' : e.message) + '</div>'; }
+}
+async function tgSave() {
+  try { await tikCall('POST', '/tg/rule', { on: $('tgOn').checked, spend: parseInt($('tgSpend').value.replace(/\D/g, '')) || 0, before: tmOut($('tgBefore').value), back: tmOut($('tgBack').value) }); toast('Đã lưu quy tắc', 'ok'); tgLoad(); }
+  catch (e) { $('tgMsg').innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
+}
+async function tgPair(force) {
+  const m = $('tgMsg'); m.textContent = 'Đang nối…';
+  try { const j = await tikCall('POST', '/tg/setup', { force: !!force }); if (/^https:\/\/t\.me\//.test(j.link)) m.innerHTML = `Mở link này trên Telegram rồi bấm <b>Bắt đầu (Start)</b>, trong 15 phút: <a class="lnk" href="${esc(j.link)}" target="_blank" rel="noopener">Mở @${esc(j.bot)}</a>`; }
+  catch (e) { m.innerHTML = '<span class="bad">' + esc(e.message) + '</span>' + (e.code === 409 ? ' <button class="btn xs" data-act="tgForce" style="margin-top:6px">Vẫn dùng bot này</button>' : ''); }
+}
 function renderSettings() {
+  setTimeout(tgLoad, 0);
   const tok = getToken();
   const projRow = p => {
     const t = D ? targetFor(p) : { v: 0 };
@@ -4809,14 +4955,16 @@ function renderSettings() {
   const num = (key, lbl, hint, step) => `<label class="fl">${lbl}</label><input class="field num" type="number" step="${step || 0.1}" data-num="${key}" value="${S[key]}"><div class="hint">${hint}</div>`;
   $('v-set').innerHTML = `
     <div class="card"><b>🔑 Meta Access Token</b>
-      <div class="hint">${tok ? 'Đã lưu token trên máy này: <span class="num">' + esc(tok.slice(0, 8)) + '…' + esc(tok.slice(-6)) + '</span>' : 'Chưa có token.'} Token chỉ lưu trong bộ nhớ trình duyệt của thiết bị này, không gửi đi đâu ngoài Meta.</div>
+      <div class="hint">${tok ? 'Đã lưu token trên máy này: <span class="num">' + esc(tok.slice(0, 8)) + '…' + esc(tok.slice(-6)) + '</span>' : 'Chưa có token.'} Token lưu trong trình duyệt của máy này; nếu bật Đồng bộ thì được mã hoá rồi gửi sang các máy khác của bạn.</div>
       <textarea id="tokIn" class="field" rows="3" placeholder="Dán token mới vào đây (EAA…)" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:12px"></textarea>
       <div class="acts"><button class="btn p" data-act="saveToken">Lưu & tải dữ liệu</button>${tok ? '<button class="btn" data-act="delToken">Xoá token</button>' : ''}<button class="btn ghost" data-act="startDemo">Dữ liệu mẫu</button><button class="btn ghost" data-act="checkTok">Token thuộc app nào?</button></div>
       <div id="tokApp" class="hint"></div>
       <div class="hint">Nên dùng <b>System User token</b> (Business Settings → System users) với quyền ads_read + ads_management để token không hết hạn sau 60 ngày.</div></div>
 
+    ${syncHtml()}
     ${navSettingsHtml()}
     ${tikSettingsHtml()}
+    ${tgHtml()}
 
     <div class="h2">👁 Dự án hiển thị</div>
     <div class="card">
@@ -4937,7 +5085,7 @@ async function tikCall(method, path, params) {
   else { headers['content-type'] = 'application/json'; init.body = JSON.stringify(params || {}); }
   let r; try { r = await fetch(url, init); } catch (e) { throw new Error('Không kết nối được Worker (' + e.message + ')'); }
   const j = await r.json().catch(() => ({}));
-  if (j.code !== 0) throw new Error(j.message || ('Lỗi ' + r.status));
+  if (j.code !== 0) throw Object.assign(new Error(j.message || ('Lỗi ' + r.status)), { code: j.code });
   return j;
 }
 function tikNorm(row) {
@@ -5380,6 +5528,13 @@ document.addEventListener('click', ev => {
     case 'tikSaveCfg': tikSaveCfg(); break;
     case 'openLenqcTpl': switchTab('lenqc'); if (window.LENQC) LENQC.openTemplate(); break;
     case 'tikDelCfg': LS.del('ao_tik'); TIK.demo = false; TIK.data = null; TIK.err = ''; toast('Đã xoá kết nối TikTok'); renderSettings(); break;
+    case 'syncIn': syncJoin(); break;
+    case 'syncSetup': syncJoin({}); break;
+    case 'syncNow': syncNow().then(() => toast(SYNC.err || 'Đã đồng bộ', SYNC.err ? 'err' : 'ok')); break;
+    case 'syncOut': LS.del('ao_sync'); SYNC.err = ''; syncDraw(); toast('Đã đăng xuất đồng bộ. Cài đặt đang có trên máy này vẫn giữ.', 'info', 4000); break;
+    case 'tgSave': tgSave(); break;
+    case 'tgPair': tgPair(); break;
+    case 'tgForce': tgPair(true); break;
     case 'tikMore': TIK.more = true; renderTik(); break;
     case 'tikYes': { const f = window._tikPending; window._tikPending = null; if (f) f(); break; }
     case 'tikSave': tikSave(); break;
@@ -5404,7 +5559,7 @@ document.addEventListener('click', ev => {
     case 'amDown': amBulk('down'); break;
     case 'amClear': amSel[amLvl].clear(); renderAmTabs(); renderAmTable(); renderBulk(); break;
     case 'bulkApply': confirmActions([...selected].map(key => RECS.find(r => r.key === key)).filter(r => r && r.action && !doneMap[r.key]).map(r => recItem(r))); break;
-    case 'clearLog': if (confirm('Xoá toàn bộ nhật ký thao tác?')) { LS.set('ao_log', []); doneMap = {}; renderLog(); } break;
+    case 'clearLog': if (confirm('Xoá toàn bộ nhật ký thao tác?')) { LS.set('ao_log_cut', Date.now()); LS.set('ao_log', []); doneMap = {}; renderLog(); } break;
     case 'bkSave': bkSave(); break;
     case 'bkPick': $('bkFile').click(); break;
     case 'bkLoad': bkLoad(false); break;
@@ -5800,6 +5955,7 @@ const AO_WIDGET = {
 window.AO_WIDGET = AO_WIDGET;
 AO_WIDGET.later();
 
+syncStart();
 if (WIDGET_RUN) AO_WIDGET.run(WIDGET_RUN.split(',').filter(p => META_PROJ.includes(p)));
 else {
   // Khởi động auto-refresh từ setting đã lưu (mặc định 5 phút nếu chưa cài)
