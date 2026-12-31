@@ -201,7 +201,7 @@ public class SyncJob extends JobService {
     return null;
   }
 
-  private static boolean firstToday(Context c, String key) {
+  static boolean firstToday(Context c, String key) {
     SharedPreferences s = Ads.prefs(c);
     if (Ads.hour() < 7 || Ads.hour() >= 23 || Ads.day(0).equals(s.getString(key, ""))) return false;
     s.edit().putString(key, Ads.day(0)).apply();

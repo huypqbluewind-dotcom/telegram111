@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
   static final String HOST = "metaadsminiapp.vercel.app", HOME = "https://" + HOST + "/";
   // Token và cài đặt mà app web đang dùng, chỉ lưu trong máy để widget đọc số.
   static final String READ = "(function(){try{var o={t:getToken(),ev:S.events,tg:S.targets,at:S.attribution,ex:excludedList(),vis:widgetProjects(),E:{},O:OBJECTIVE_EVENT};"
-      + "for(var k in EVENTS)o.E[k]=EVENTS[k].types;return JSON.stringify(o)}catch(e){return ''}})()";
+      + "for(var k in EVENTS)o.E[k]=EVENTS[k].types;try{o.tik=tikCfg();o.tikA=TIK_ACCOUNTS}catch(e){}return JSON.stringify(o)}catch(e){return ''}})()";
   // Tải file CSV và giữ màn hình sáng: WebView không tự làm được.
   static final String HOOK = "(function(){if(window.__ads)return;window.__ads=1;var c=HTMLAnchorElement.prototype.click;"
       + "HTMLAnchorElement.prototype.click=function(){var a=this;if(a.download&&a.href.indexOf('blob:')===0){fetch(a.href).then(function(r){return r.blob()}).then(function(b){"
@@ -153,6 +153,7 @@ public class MainActivity extends Activity {
   }
 
   static String goScript(String p, String task) {
+    if (TikJob.KEY.equals(p)) return "try{AO_WIDGET.open('TIK','')}catch(e){}";
     for (String k : Ads.KEYS) if (k.equals(p)) return "try{AO_WIDGET.open('" + k + "'," + JSONObject.quote(task == null ? "" : task) + ")}catch(e){}";
     return "(function(){try{closeSheet();switchTab('set')}catch(e){}})()";
   }
@@ -172,6 +173,7 @@ public class MainActivity extends Activity {
         snap();
         if (j.equals(Ads.prefs(this).getString("cfg", ""))) return;
         Ads.prefs(this).edit().putString("cfg", j).apply();
+        TikJob.schedule(this);
         AdsWidget.keepIn(this, Ads.list(new JSONObject(j)));
         if (AdsWidget.ids(this).length > 0) SyncJob.once(this, 0);
       } catch (Exception e) { /* trang chưa sẵn sàng, lần sau đọc lại */ }

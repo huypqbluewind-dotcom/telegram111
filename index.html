@@ -362,6 +362,15 @@ html:has(body.phone){background:#050a14}
 <style id="tikcss">
 .tkgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media(min-width:640px){.tkgrid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.tkv{margin:0 0 10px;border-radius:12px}
+.tkh{display:flex;align-items:flex-end;gap:3px;height:96px;margin-top:10px}
+.tkh>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+.tkh i{display:block;width:100%;border-radius:3px 3px 0 0;background:#3b82f6;min-height:2px}
+.tkh i.z{background:var(--border)} .tkh b{font-size:10.5px;line-height:1.3}
+.tkx{display:flex;gap:3px;margin-top:3px} .tkx>div{flex:1;min-width:0;text-align:center;font-size:10px;color:var(--muted-foreground)}
+.tkx u{display:block;height:5px;border-radius:2px;margin-bottom:3px;background:transparent} .tkx u.l{background:#10b981} .tkx u.w{background:#f59e0b}
+.tkl{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:11px;color:var(--muted-foreground)} .tkl span:before{content:'';display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;background:var(--c)}
+.tkt{width:100%;border-collapse:collapse;font-size:12.5px} .tkt th{font-size:11px;font-weight:700;color:var(--muted-foreground);text-align:right;padding:6px 0 6px 6px} .tkt td{text-align:right;padding:8px 0 8px 6px;border-top:1px solid var(--border)} .tkt th:first-child,.tkt td:first-child{text-align:left;padding-left:0}
 .tks{border-radius:12px;border:1px solid var(--border);border-left-width:4px;background:var(--card);padding:10px 12px}
 .tks.kill{border-left-color:var(--kill)}.tks.cut{border-left-color:var(--cut)}.tks.scale{border-left-color:var(--scale)}.tks.watch{border-left-color:var(--watch)}
 </style>
@@ -1790,7 +1799,7 @@ function paceHtml(p) {
 }
 let paceFilterChip = null;
 
-const DEFAULT_TOKEN = 'EAAgZA4sZAt6ZA0BSh5iEMZAhb61sZBxw05WU3JKthrUPgRZBudskSZCJdRckAPvc3DOu2YjvH9iIuAmkNxROlc4oHN9vezyx4npopApdpjjU5l929twP2m9pQ0FIAZCMFgABZBTS703wYJBLJZC4baNXnfNaNNKjXAgKzuMmrSTfnIQ1jHLSUsfFd4zTV5UikD';
+const DEFAULT_TOKEN = '';   // không ghi token vào code: nhập trong Cài đặt
 
 // ---------- token ----------
 function getToken() {
@@ -4907,7 +4916,7 @@ const TIK_ACCOUNTS = [
   { id: '7284109572678270978', name: 'Seleen.me', store: '7495303750484724550' },
   { id: '7565089197942472720', name: 'G GOMIE CERAMIC', store: '7495989448521320840' }
 ];
-const TIK = { range: LS.get('ao_tik_range', '7'), cmp: LS.get('ao_tik_cmp', true) !== false, filter: 'onspent', sort: { k: 'cost', d: -1 }, data: null, at: 0, loading: false, err: '', demo: false, sel: LS.get('ao_tik_sel', []) || [] };
+const TIK = { view: 'all', more: false, range: LS.get('ao_tik_range', '7'), cmp: LS.get('ao_tik_cmp', true) !== false, filter: 'onspent', sort: { k: 'cost', d: -1 }, data: null, at: 0, loading: false, err: '', demo: false, sel: LS.get('ao_tik_sel', []) || [] };
 const TIK_RANGES = [['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['7', '7 ngày'], ['14', '14 ngày'], ['30', '30 ngày']];
 const tN = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
 const roiF = n => (n || 0).toFixed(2).replace('.', ',');
@@ -4936,7 +4945,7 @@ function tikNorm(row) {
   return { id: String(d.campaign_id || ''), name: m.campaign_name || String(d.campaign_id || ''), on: m.operation_status === 'ENABLE',
     cost: tN(m.cost), net: tN(m.net_cost), orders: tN(m.orders), cpo: tN(m.cost_per_order), rev: tN(m.gross_revenue), roi: tN(m.roi),
     views: tN(m.live_views), cpv: tN(m.cost_per_live_view), v10: tN(m['10_second_live_views']), follows: tN(m.live_follows),
-    budget: tN(m.target_roi_budget), maxB: tN(m.max_delivery_budget), roiT: tN(m.roas_bid) };
+    budget: tN(m.target_roi_budget), maxB: tN(m.max_delivery_budget), roiT: tN(m.roas_bid), kind: 'LIVE' };
 }
 function tikDaily(list) {
   return list.map(r => { const m = r.metrics || {}; return { day: String((r.dimensions || {}).stat_time_day || '').slice(0, 10), cost: tN(m.cost), orders: tN(m.orders), rev: tN(m.gross_revenue), roi: tN(m.roi) }; })
@@ -4951,12 +4960,21 @@ async function fetchTik() {
   const res = await Promise.all(TIK_ACCOUNTS.map(async a => {
     const base = { advertiser_id: a.id, store_id: a.store };
     try {
-      const [cur, prev, daily] = await Promise.all([
-        tikCall('GET', '/report', Object.assign({ start: R.cur[0], end: R.cur[1] }, base)),
-        TIK.cmp ? tikCall('GET', '/report', Object.assign({ start: R.prev[0], end: R.prev[1] }, base)).catch(() => null) : Promise.resolve(null),
-        tikCall('GET', '/daily', Object.assign({ start: vnDay(13), end: vnDay(0) }, base)).catch(() => null)
+      const rep = (R2, type) => tikCall('GET', '/report', Object.assign({ start: R2[0], end: R2[1], type }, base));
+      const list = (j, kind) => ((j && j.data || {}).list || []).map(x => Object.assign(tikNorm(x), { kind }));
+      const no = () => null;
+      const [cur, curP, prev, prevP, daily, watch] = await Promise.all([
+        rep(R.cur, 'LIVE'), rep(R.cur, 'PRODUCT').catch(no),
+        TIK.cmp ? rep(R.prev, 'LIVE').catch(no) : null, TIK.cmp ? rep(R.prev, 'PRODUCT').catch(no) : null,
+        tikCall('GET', '/daily', Object.assign({ start: vnDay(13), end: vnDay(0) }, base)).catch(no),
+        tikCall('GET', '/watch', base).catch(no)
       ]);
-      return { acc: a, cur: ((cur.data || {}).list || []).map(tikNorm), prev: prev ? ((prev.data || {}).list || []).map(tikNorm) : null, daily: daily ? tikDaily((daily.data || {}).list || []) : [] };
+      // Worker bản cũ không biết type nên trả lại chiến dịch LIVE: bỏ qua để không đếm hai lần
+      const isP = j => j && j.kind === 'PRODUCT', live = list(cur, 'LIVE');
+      const ids = live.filter(c => c.cost > 0 || c.on).sort((x, y) => y.cost - x.cost).slice(0, 5).map(c => c.id);
+      const ses = cur.kind && ids.length ? await tikCall('GET', '/sessions', Object.assign({ start: R.cur[0], end: R.cur[1], campaign_ids: ids.join(',') }, base)).catch(e => ({ err: e.message })) : null;
+      return { acc: a, old: !cur.kind, cur: live.concat(isP(curP) ? list(curP, 'PRODUCT') : []), prev: prev ? list(prev, 'LIVE').concat(isP(prevP) ? list(prevP, 'PRODUCT') : []) : null,
+        daily: daily ? tikDaily((daily.data || {}).list || []) : [], watch: watch ? watch.data : null, ses: ses && ses.data ? ses.data.list : null, sesErr: ses && ses.err || '' };
     } catch (e) { return { acc: a, err: e.message, cur: [], prev: null, daily: [] }; }
   }));
   TIK.data = res; TIK.at = Date.now();
@@ -4994,17 +5012,120 @@ function tikSuggest(rows) {
   });
   return L.slice(0, 8);
 }
+// ---------- Biên lãi → ROI hòa vốn ----------
+// Biên lãi = phần còn lại sau giá vốn, phí sàn, vận chuyển, chưa trừ quảng cáo. ROI hòa vốn = 100 / biên lãi.
+function tikMargin(id) { const m = +(LS.get('ao_tik_margin', {}) || {})[id]; return m > 0 && m < 100 ? m : 0; }
+function tikBe(id) { const m = tikMargin(id); return m ? 100 / m : 0; }
+function tikProfit(c) { const m = tikMargin(c.accId); return m ? c.rev * m / 100 - c.cost : null; }
+const pc1 = n => n.toFixed(1).replace('.', ',') + '%';
+const tikMoney = n => (n < 0 ? '−' : '+') + vnd(Math.abs(n));
+function tikProfitTd(r) { const v = tikProfit(r); return v === null || !r.cost ? '—' : `<b class="${v >= 0 ? 'good' : 'bad'}">${tikMoney(v)}</b>`; }
+function tikMarginBox(a, rows) {
+  const L = rows.filter(r => r.accId === a.id), t = tikTot(L), m = tikMargin(a.id), be = tikBe(a.id);
+  if (!m) return t.cost && t.rev ? `ROI kỳ này là <b>${roiF(t.roi)}</b>, nên có lãi nếu biên lãi trên <b>${pc1(100 / t.roi)}</b>. Nhập biên lãi để xem lãi lỗ từng chiến dịch.` : 'Nhập biên lãi để tính ROI hòa vốn.';
+  const pf = t.rev * m / 100 - t.cost;
+  let h = `ROI hòa vốn: <b style="font-size:16px">${roiF(be)}</b>. Mỗi 100.000đ doanh thu được chi tối đa ${vnd(m * 1000)} quảng cáo.`;
+  if (t.cost) h += `<br>Kỳ này: ROI ${roiF(t.roi)}, lãi sau quảng cáo ước tính <b class="${pf >= 0 ? 'good' : 'bad'}">${tikMoney(pf)}</b>.`;
+  L.filter(r => r.on && r.roiT && r.roiT < be).forEach(r => { h += `<div class="bad" style="margin-top:6px">“${esc(r.name)}” đang đặt ROI mục tiêu ${roiF(r.roiT)}, thấp hơn hòa vốn. TikTok có thể chạy lỗ mà vẫn coi là đạt.</div>`; });
+  return h;
+}
+function tikMarginHtml(rows) {
+  let h = `<div class="card"><div class="b">Biên lãi và ROI hòa vốn</div><p class="hint" style="margin:4px 0 0">Biên lãi là phần còn lại sau giá vốn, phí sàn và vận chuyển, <b>chưa trừ quảng cáo</b>.</p>${tikAccs().map(a => `<label class="fl">${esc(a.name)} (%)</label><input class="field num" inputmode="decimal" data-tikmargin="${a.id}" value="${String(tikMargin(a.id) || '').replace('.', ',')}" placeholder="Ví dụ: 25" style="max-width:160px"><div class="sm" data-tikmbox="${a.id}" style="margin-top:8px;line-height:1.6">${tikMarginBox(a, rows)}</div>`).join('')}</div>`;
+  const L = rows.filter(r => r.cost > 0).sort((a, b) => b.cost - a.cost);
+  h += `<div class="h2" style="margin-top:14px">Lãi lỗ từng chiến dịch</div><div class="card" id="tikPf">${tikPfHtml(L)}</div>
+    <p class="hint">Lãi ước tính = doanh thu gộp × biên lãi − chi phí. Doanh thu GMV Max có thể gồm cả đơn tự nhiên và đơn sau đó bị huỷ, nên lãi thực thường thấp hơn.</p>`;
+  return h;
+}
+function tikPfHtml(L) {
+  if (!L.length) return '<div class="empty">Chưa có chiến dịch nào chi tiêu trong kỳ này.</div>';
+  return L.map(r => { const be = tikBe(r.accId), v = tikProfit(r); return `<div class="bbrow"><div class="sm b clamp2">${esc(r.name)}<div class="xs muted">${r.kind === 'PRODUCT' ? 'Sản phẩm' : 'LIVE'} · ROI ${roiF(r.roi)}${be ? ' · hòa vốn ' + roiF(be) : ''}</div></div><div class="sm num" style="text-align:right">${v === null ? '<span class="muted">Chưa nhập<br>biên lãi</span>' : `<b class="${v >= 0 ? 'good' : 'bad'}">${tikMoney(v)}</b><div class="xs muted">${v >= 0 ? 'Đang lãi' : 'Đang lỗ'}</div>`}</div></div>`; }).join('');
+}
+document.addEventListener('input', e => {
+  const id = e.target && e.target.dataset && e.target.dataset.tikmargin; if (!id) return;
+  const m = Object.assign({}, LS.get('ao_tik_margin', {}) || {}), v = parseFloat(String(e.target.value).replace(',', '.'));
+  if (v > 0 && v < 100) m[id] = v; else delete m[id];
+  LS.set('ao_tik_margin', m);
+  const rows = tikRows(), box = document.querySelector('[data-tikmbox="' + id + '"]'), a = TIK_ACCOUNTS.find(x => x.id === id);
+  if (box && a) box.innerHTML = tikMarginBox(a, rows);
+  if ($('tikPf')) $('tikPf').innerHTML = tikPfHtml(rows.filter(r => r.cost > 0).sort((x, y) => y.cost - x.cost));
+});
+// ---------- Hôm nay theo giờ và cảnh báo dừng tiêu sớm (Worker tính, dùng chung với thông báo Android) ----------
+const tikHM = m => Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0');
+const tikDur = m => (m >= 60 ? Math.floor(m / 60) + ' giờ' + (m % 60 ? ' ' + m % 60 + ' phút' : '') : m + ' phút');
+function tikWatch() { return (TIK.data || []).filter(x => tikAccs().some(a => a.id === x.acc.id) && x.watch).flatMap(x => x.watch.list.map(c => Object.assign({ accId: x.acc.id, now: x.watch.now }, c))); }
+function tikStallText(c) {
+  const s = c.stall, run = `live ${s.live ? 'đã chạy' : 'chạy'} thêm ${tikDur(s.idle)} mà gần như không có quảng cáo`;
+  if (s.reason === 'budget') return `Hết ngân sách chiến dịch (${vnd(c.budget)}) từ khoảng ${tikHM(s.from)}, ${run}.`;
+  if (s.reason === 'none') return `Hôm nay chưa tiêu đồng nào, ${run}. Kiểm tra trạng thái chiến dịch và ngân sách tài khoản.`;
+  return `Dừng tiêu từ khoảng ${tikHM(s.from)}, ${run}. Đã chi ${vnd(c.cost)}, còn ${vnd(s.left)} ngân sách chưa dùng.`;
+}
+function tikStallHtml() {
+  return tikWatch().filter(c => c.stall).map(c => `<div class="banner ${c.stall.live ? 'err' : 'warn'}" style="margin-bottom:10px"><b>${c.stall.live ? 'Đang live mà quảng cáo ngừng tiêu' : 'Hôm nay quảng cáo dừng sớm hơn live'}</b><div class="clamp2" style="margin-top:2px">${esc(c.name)}</div><div style="margin-top:6px">${tikStallText(c)}</div>
+    ${c.stall.reason === 'limit' ? '<div style="margin-top:6px"><b>Kiểm tra theo thứ tự:</b> 1) ngân sách tài khoản, trong TikTok Ads → Thanh toán → ô Ngân sách; 2) ROI mục tiêu có đang quá cao so với ROI hôm nay không.</div>' : ''}</div>`).join('');
+}
+function tikTodayHtml() {
+  return tikWatch().filter(c => c.cost > 0 || c.rooms.length).map(c => {
+    const act = []; c.hours.forEach((h, i) => { if (h.cost || h.orders) act.push(i); });
+    c.rooms.forEach(r => { const s = +r.at.slice(11, 13), e = Math.min(23, Math.floor((s * 60 + +r.at.slice(14, 16) + (r.live ? c.now - s * 60 : r.min)) / 60)); act.push(s, e); });
+    const a = Math.max(0, Math.min(...act) - 1), b = Math.min(23, Math.max(...act) + 1), mx = Math.max(1, ...c.hours.map(h => h.cost)), H = []; for (let i = a; i <= b; i++) H.push(i);
+    const on = i => c.rooms.some(r => { const s = +r.at.slice(11, 13) * 60 + +r.at.slice(14, 16), e = r.live ? c.now : s + r.min; return Math.min(e, i * 60 + 60) - Math.max(s, i * 60) >= 10; });
+    const off = i => c.stall && i * 60 + 59 > c.stall.from;
+    return `<div class="card" style="margin-top:10px"><div class="b sm clamp2">Hôm nay theo giờ · ${esc(c.name)}</div><div class="xs muted" style="margin-top:2px">Chi ${vnd(c.cost)}${c.budget ? ' / ' + vnd(c.budget) : ''} · ${nf.format(c.orders)} đơn · ROI ${c.cost ? roiF(c.rev / c.cost) : '—'}</div>
+      <div class="tkh">${H.map(i => { const h = c.hours[i]; return `<div title="${i}h: ${vnd(h.cost)}, ${h.orders} đơn"><b>${h.cost ? k(h.cost) : ''}</b><i class="${h.cost ? '' : 'z'}" style="height:${Math.round(h.cost / mx * 78)}%"></i></div>`; }).join('')}</div>
+      <div class="tkx">${H.map(i => `<div><u class="${on(i) ? (off(i) ? 'w' : 'l') : ''}"></u>${i}h</div>`).join('')}</div>
+      <div class="tkl"><span style="--c:#3b82f6">Chi phí</span><span style="--c:#10b981">Đang live, có quảng cáo</span>${c.stall ? '<span style="--c:#f59e0b">Đang live, quảng cáo đã dừng</span>' : ''}</div></div>`;
+  }).join('');
+}
+// ---------- Phiên live và khung giờ ----------
+const TIK_SLOTS = [['Sáng', 'trước 12h', 0, 12], ['Chiều', '12h đến 18h', 12, 18], ['Tối', 'sau 18h', 18, 24]];
+function tikSessionsHtml() {
+  const D1 = (TIK.data || []).filter(x => tikAccs().some(a => a.id === x.acc.id)), er = D1.filter(x => x.sesErr);
+  const L = D1.flatMap(x => (x.ses || []).map(r => Object.assign({ accId: x.acc.id, accName: x.acc.name }, r))).sort((a, b) => a.at < b.at ? 1 : -1);
+  let h = er.length ? `<div class="banner err" style="margin-bottom:10px">Không tải được phiên live: ${esc(er[0].sesErr)}</div>` : '';
+  if (!L.length) return h + '<div class="card empty">Không có phiên live nào trong kỳ này.</div>';
+  const paid = L.filter(r => r.cost >= 1000), none = L.filter(r => r.cost < 1000), tot = tikTot(paid);
+  const S1 = TIK_SLOTS.map(([n, sub, a, b]) => { const l = paid.filter(r => { const x = +r.at.slice(11, 13); return x >= a && x < b; }), t = tikTot(l); return { n, sub, l, t, zero: l.filter(r => !r.orders).length }; });
+  const good = S1.filter(x => x.l.length >= 5 && x.t.cost).sort((a, b) => b.t.roi - a.t.roi), best = good[0], worst = good[good.length - 1];
+  h += `<div class="card"><div class="b">So sánh khung giờ</div><p class="hint" style="margin:4px 0 6px">Tính theo giờ bắt đầu live, chỉ gồm ${paid.length} phiên có chạy quảng cáo.</p>
+    <table class="tkt num"><thead><tr><th>Khung giờ</th><th>Phiên</th><th>Chi phí</th><th>ROI</th><th>Phiên<br>0 đơn</th></tr></thead><tbody>${S1.map(x => `<tr><td><b>${x.n}</b><div class="xs muted">${x.sub}</div></td><td>${x.l.length}</td><td>${x.t.cost ? k(x.t.cost) : '—'}</td><td><b class="${best && x === best ? 'good' : ''}">${x.t.cost ? roiF(x.t.roi) : '—'}</b></td><td>${x.l.length ? x.zero : '—'}</td></tr>`).join('')}</tbody></table>`;
+  if (best && worst !== best && best.t.roi >= worst.t.roi * 1.3) {
+    const top = best.l.slice().sort((a, b) => b.rev - a.rev).slice(2), tt = tikTot(top);
+    h += `<div class="sm" style="margin-top:8px;line-height:1.55"><b>Nên ưu tiên tiền cho buổi ${best.n.toLowerCase()}.</b> ROI ${roiF(best.t.roi)} so với ${roiF(worst.t.roi)} của buổi ${worst.n.toLowerCase()}.${tt.cost ? ` Bỏ 2 phiên bán tốt nhất thì ROI buổi ${best.n.toLowerCase()} còn ${roiF(tt.roi)}${tt.roi > worst.t.roi ? ', vẫn cao hơn' : ', không còn cao hơn, nên theo dõi thêm'}.` : ''}</div>`;
+  } else h += `<div class="xs muted" style="margin-top:8px">Cần ít nhất 5 phiên ở mỗi khung giờ, và ROI chênh từ 1,3 lần, mới gợi ý được. Chọn kỳ dài hơn để so sánh.</div>`;
+  if (none.length) h += `<div class="xs muted" style="margin-top:8px">${none.length} phiên khác gần như không được chạy quảng cáo.</div>`;
+  h += `</div><div class="h2" style="margin-top:14px">Từng phiên live (${L.length})</div><div class="card" style="padding:4px 12px">`;
+  const V = TIK.more ? L : L.slice(0, 12);
+  h += V.map(r => { const roi = r.cost ? r.rev / r.cost : 0, keep = r.views ? r.v10 / r.views * 100 : 0;
+    return `<div class="bbrow"><div class="sm b">${r.at.slice(0, 10) === vnDay(0) ? 'Hôm nay' : ddmm(r.at.slice(0, 10))} · ${r.at.slice(11, 13) * 1}h${r.at.slice(14, 16)}${r.live ? ' <span class="good">● Đang live</span>' : ''}<div class="xs muted" style="font-weight:400;margin-top:2px">${tikDur(r.min)}${r.views ? ' · ' + nf.format(r.views) + ' lượt xem · ở lại 10 giây: ' + Math.round(keep) + '%' : ''}${tikAccs().length > 1 ? ' · ' + esc(r.accName) : ''}</div></div>
+      <div class="sm num" style="text-align:right">${r.cost < 1000 ? '<span class="muted">Không có quảng cáo</span>' : `<b class="${r.orders ? '' : 'bad'}">${r.orders} đơn</b> · ROI <b>${r.orders ? roiF(roi) : '0'}</b><div class="xs muted">chi ${k(r.cost)} · thu ${k(r.rev)}</div>`}</div></div>`; }).join('');
+  if (!TIK.more && L.length > V.length) h += `<button class="btn" data-act="tikMore" style="width:100%;margin:10px 0 6px">Xem thêm ${L.length - V.length} phiên</button>`;
+  return h + '</div>';
+}
+async function openTikProducts(key) {
+  const r = tikFind(key), a = r && TIK_ACCOUNTS.find(x => x.id === r.accId); if (!a) return;
+  const head = `<div class="grab"></div><div class="b lg clamp2">Sản phẩm trong chiến dịch</div><div class="xs muted clamp2" style="margin-top:2px">${esc(r.name)}</div>`, foot = '<div class="acts" style="margin-top:12px"><button class="btn grow" data-act="closeSheet">Đóng</button></div>';
+  openSheet(head + '<div class="empty" id="tikProd">Đang tải…</div>' + foot);
+  const R = tikDates();
+  try {
+    if (TIK.demo) throw new Error('dữ liệu mẫu không có danh sách sản phẩm');
+    const j = await tikCall('GET', '/products', { advertiser_id: a.id, store_id: a.store, start: R.cur[0], end: R.cur[1], campaign_id: r.id });
+    const L = ((j.data || {}).list || []).map(x => { const m = x.metrics || {}; return { n: m.product_name || String((x.dimensions || {}).item_group_id || ''), cost: tN(m.cost), orders: tN(m.orders), rev: tN(m.gross_revenue) }; }).sort((x, y) => y.cost - x.cost || y.rev - x.rev);
+    if (!$('tikProd')) return;
+    const be = tikBe(a.id);
+    $('tikProd').className = ''; $('tikProd').innerHTML = L.length ? L.map(p2 => { const roi = p2.cost ? p2.rev / p2.cost : 0; return `<div class="bbrow"><div class="sm b clamp2">${esc(p2.n)}</div><div class="sm num" style="text-align:right">${p2.cost || p2.orders ? `${p2.orders} đơn · ROI <b class="${be && p2.cost ? (roi >= be ? 'good' : 'bad') : ''}">${p2.cost ? roiF(roi) : '—'}</b><div class="xs muted">chi ${k(p2.cost)} · thu ${k(p2.rev)}</div>` : '<span class="muted">Chưa chi</span>'}</div></div>`; }).join('') : '<div class="empty">Chưa có sản phẩm nào có số liệu trong kỳ này.</div>';
+  } catch (e) { if ($('tikProd')) $('tikProd').innerHTML = '<span class="bad">Không tải được: ' + esc(e.message) + '</span>'; }
+}
 function setTikStatus() {
   const el = $('status'); if (!el || currentProject !== 'TIK') return;
   const m = TIK.loading ? ['pill', 'Đang tải TikTok…'] : TIK.err && !TIK.data ? ['pill err', 'Lỗi'] : TIK.demo ? ['pill demo', 'Dữ liệu mẫu'] : !tikReady() ? ['pill', 'Chưa kết nối'] : TIK.data ? ['pill live', 'Live'] : ['pill', 'TikTok'];
   const sel = TIK.sel.length && TIK.sel.length < TIK_ACCOUNTS.length ? ' · ' + TIK.sel.length + '/' + TIK_ACCOUNTS.length + ' TK' : '';
   el.className = m[0]; el.innerHTML = '<span class="dot"></span>' + esc(m[1]) + sel + ' <span style="font-size:9px;opacity:.8">▾</span>';
   const ic = $('refIcon'); if (ic) ic.classList.toggle('spin', TIK.loading);
-  const up = $('updated'); if (up) up.textContent = TIK.at ? 'Cập nhật ' + dateTimeVN(TIK.at) + ' · TikTok GMV Max LIVE' : 'TikTok Ads · GMV Max LIVE';
+  const up = $('updated'); if (up) up.textContent = TIK.at ? 'Cập nhật ' + dateTimeVN(TIK.at) + ' · TikTok GMV Max' : 'TikTok Ads · GMV Max';
 }
 function tikSetup() {
   return `<div class="card"><b>🎵 Kết nối TikTok Ads</b>
-    <p class="hint" style="margin:6px 0 10px">Tab này đọc dữ liệu GMV Max LIVE của <b>Seleen.me</b> và <b>G GOMIE CERAMIC</b> qua một Cloudflare Worker (giữ token TikTok an toàn). Chưa kết nối thì bạn vẫn xem thử được bằng dữ liệu mẫu.</p>
+    <p class="hint" style="margin:6px 0 10px">Tab này đọc dữ liệu GMV Max của <b>Seleen.me</b> và <b>G GOMIE CERAMIC</b> qua một Cloudflare Worker (giữ token TikTok an toàn). Chưa kết nối thì bạn vẫn xem thử được bằng dữ liệu mẫu.</p>
     <div class="acts"><button class="btn p" data-act="tikToSettings">Cài đặt kết nối</button><button class="btn" data-act="tikDemo">Xem dữ liệu mẫu</button></div></div>`;
 }
 function renderTik() {
@@ -5021,7 +5142,16 @@ function renderTik() {
       <select class="field" data-tikfilter style="width:auto;padding:6px 8px;font-size:12px"><option value="onspent" ${TIK.filter === 'onspent' ? 'selected' : ''}>Đang bật / có chi tiêu</option><option value="on" ${TIK.filter === 'on' ? 'selected' : ''}>Chỉ đang bật</option><option value="all" ${TIK.filter === 'all' ? 'selected' : ''}>Tất cả</option></select></div>`;
   if (TIK.err) h += `<div class="banner err" style="margin-bottom:10px"><b>TikTok:</b> ${esc(TIK.err)}</div>`;
   if (TIK.loading && !TIK.data) { el.innerHTML = h + '<div class="card empty">Đang tải dữ liệu TikTok…</div>'; return; }
+  const kpiAt = h.length;
   h += `<div class="tkgrid">${kp('Chi phí', vnd(tot.cost), D_(tot.cost, ptot && ptot.cost, 'n'))}${kp('Doanh thu gộp', vnd(tot.rev), D_(tot.rev, ptot && ptot.rev, 'up'))}${kp('Đơn hàng', nf.format(tot.orders), D_(tot.orders, ptot && ptot.orders, 'up'))}${kp('ROI', tot.cost ? roiF(tot.roi) : '—', D_(tot.roi, ptot && ptot.roi, 'up'), tikRoiCls(tot.roi, avgT, tot.cost))}${kp('Chi phí / đơn', tot.orders ? vnd(tot.cpo) : '—', D_(tot.cpo, ptot && ptot.cpo, 'down'))}${kp('Lượt xem LIVE', nf.format(tot.views), D_(tot.views, ptot && ptot.views, 'up'))}</div>`;
+  const kpis = h.slice(kpiAt); h = h.slice(0, kpiAt);
+  const nP = rows.filter(r => r.kind === 'PRODUCT' && (r.on || r.cost > 0)).length;
+  h += `<div class="amtabs tkv">${[['all', 'Tổng quan'], ['live', 'Phiên live'], ['prod', 'Sản phẩm' + (nP ? ' <span class="cnt">' + nP + '</span>' : '')], ['be', 'Lãi lỗ']].map(([v, l]) => `<button data-tikview="${v}" class="${TIK.view === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  if ((TIK.data || []).some(x => x.old)) h += '<div class="banner warn" style="margin-bottom:10px"><b>Cần cập nhật Cloudflare Worker.</b> Worker đang dùng là bản cũ nên chưa có phiên live, chiến dịch sản phẩm và cảnh báo dừng tiêu. Dán lại nội dung file worker/tiktok-worker.js là được.</div>';
+  if (TIK.view === 'live') { el.innerHTML = h + (TIK.demo ? '<div class="card empty">Dữ liệu mẫu không có phiên live. Kết nối Worker để xem số thật.</div>' : tikSessionsHtml()); return; }
+  if (TIK.view === 'be') { el.innerHTML = h + tikMarginHtml(rows); return; }
+  if (TIK.view === 'prod') { el.innerHTML = h + tikTable(rows.filter(r => r.kind === 'PRODUCT'), 'Chiến dịch sản phẩm', 'PRODUCT', ptot); return; }
+  h += tikStallHtml() + kpis + tikTodayHtml();
   const perAcc = (TIK.data || []).filter(x => tikAccs().some(a => a.id === x.acc.id));
   if (perAcc.length > 1) h += `<div class="card" style="margin-top:10px;padding:8px 12px">${perAcc.map(x => { const t = tikTot(x.cur); return `<div class="bbrow"><div class="sm b">${esc(x.acc.name)}${x.err ? ' <span class="bad xs">· ' + esc(x.err) + '</span>' : ''}</div><div class="sm num" style="text-align:right">${vnd(t.cost)} · ${nf.format(t.orders)} đơn · ROI <b>${t.cost ? roiF(t.roi) : '—'}</b></div></div>`; }).join('')}</div>`;
   const sg = tikSuggest(rows);
@@ -5030,24 +5160,27 @@ function renderTik() {
   const days = {}; perAcc.forEach(x => (x.daily || []).forEach(d => { const o = days[d.day] = days[d.day] || { cost: 0, orders: 0, rev: 0 }; o.cost += d.cost; o.orders += d.orders; o.rev += d.rev; }));
   const dk = Object.keys(days).sort().reverse().slice(0, 7);
   if (dk.length) h += `<details style="margin-top:14px"><summary class="h2">📅 7 ngày gần nhất ▾</summary><div class="card" style="padding:6px 12px">${dk.map(d => { const o = days[d], roi = o.cost ? o.rev / o.cost : 0; return `<div class="bbrow"><div class="sm b">${d === vnDay(0) ? 'Hôm nay' : ddmm(d)}</div><div class="sm num" style="text-align:right">${k(o.cost)} · ${nf.format(o.orders)} đơn · ${k(o.rev)} · ROI <b class="${tikRoiCls(roi, avgT, o.cost)}">${o.cost ? roiF(roi) : '—'}</b></div></div>`; }).join('')}</div></details>`;
-  // bảng chiến dịch
+  const wrapOld = $('tikWrap'), sx = wrapOld ? wrapOld.scrollLeft : 0;
+  el.innerHTML = h + tikTable(rows.filter(r => r.kind !== 'PRODUCT'), 'Chiến dịch LIVE', 'LIVE', ptot); const w2 = $('tikWrap'); if (w2) w2.scrollLeft = sx;
+}
+function tikTable(rows, title, kind, ptot) {
+  const P = kind === 'PRODUCT';
   let list = rows.filter(r => TIK.filter === 'all' || (TIK.filter === 'on' ? r.on : (r.on || r.cost > 0)));
-  const sk = TIK.sort.k; list.sort((a, b) => { const x = sk === 'name' ? a.name.toLowerCase() : a[sk], y = sk === 'name' ? b.name.toLowerCase() : b[sk]; return (x < y ? -1 : x > y ? 1 : 0) * TIK.sort.d; });
-  const cols = [['cost', 'Chi phí'], ['orders', 'Đơn'], ['cpo', 'CP/đơn'], ['rev', 'Doanh thu'], ['roi', 'ROI'], ['roiT', 'ROI MT'], ['budget', 'Ngân sách'], ['views', 'Xem LIVE'], ['cpv', 'CP/lượt xem'], ['v10', 'Xem 10s'], ['follows', 'Follow']];
+  const val = r => TIK.sort.k === 'profit' ? (tikProfit(r) || 0) : r[TIK.sort.k];
+  const sk = TIK.sort.k; list.sort((a, b) => { const x = sk === 'name' ? a.name.toLowerCase() : val(a), y = sk === 'name' ? b.name.toLowerCase() : val(b); return (x < y ? -1 : x > y ? 1 : 0) * TIK.sort.d; });
+  const cols = [['cost', 'Chi phí'], ['orders', 'Đơn'], ['cpo', 'CP/đơn'], ['rev', 'Doanh thu'], ['roi', 'ROI'], ['roiT', 'ROI MT'], ['profit', 'Lãi ước tính'], ['budget', 'Ngân sách']].concat(P ? [] : [['views', 'Xem LIVE'], ['cpv', 'CP/lượt xem'], ['v10', 'Xem 10s'], ['follows', 'Follow']]);
   const ar = key => TIK.sort.k === key ? `<span class="ar">${TIK.sort.d < 0 ? '▼' : '▲'}</span>` : '';
-  h += `<div class="h2" style="margin-top:14px">Chiến dịch GMV Max LIVE</div><div class="amwrap" id="tikWrap"><table class="am num"><thead><tr><th class="nm ${sk === 'name' ? 'sorted' : ''}" data-tiksort="name">Chiến dịch ${ar('name')}</th>${cols.map(([c, l]) => `<th data-tiksort="${c}" class="${sk === c ? 'sorted' : ''}">${l} ${ar(c)}</th>`).join('')}</tr></thead><tbody>`;
+  let h = `<div class="h2" style="margin-top:14px">${title}</div><div class="amwrap" id="tikWrap"><table class="am num"><thead><tr><th class="nm ${sk === 'name' ? 'sorted' : ''}" data-tiksort="name">Chiến dịch ${ar('name')}</th>${cols.map(([c, l]) => `<th data-tiksort="${c}" class="${sk === c ? 'sorted' : ''}">${l} ${ar(c)}</th>`).join('')}</tr></thead><tbody>`;
   if (!list.length) h += `<tr><td class="nm" style="color:var(--muted-foreground)">Không có chiến dịch nào khớp bộ lọc.</td>${cols.map(() => '<td></td>').join('')}</tr>`;
   list.forEach(r => {
-    const key = r.accId + ':' + r.id, pr = r.p, dd = (cur, prev, kind, ok) => ptot && pr && ok ? dlt(cur, prev, kind) : '';
+    const key = r.accId + ':' + r.id, pr = r.p, dd = (cur, prev, kd, ok) => ptot && pr && ok ? dlt(cur, prev, kd) : '';
     const pace = TIK.range === 'today' && r.budget ? `<div class="xs faint">${Math.round(r.cost / r.budget * 100)}% ngân sách</div>` : '';
-    h += `<tr><td class="nm"><div class="amname"><button class="sw ${r.on ? 'on' : ''}" data-tiktog="${esc(key)}" aria-label="${r.on ? 'Tắt' : 'Bật'}"></button><div class="t"><span class="lk" data-tikopen="${esc(key)}">${esc(r.name)}</span><div class="s">${esc(r.accName)}</div></div></div></td>
+    h += `<tr><td class="nm"><div class="amname"><button class="sw ${r.on ? 'on' : ''}" data-tiktog="${esc(key)}" aria-label="${r.on ? 'Tắt' : 'Bật'}"></button><div class="t"><span class="lk" data-tikopen="${esc(key)}">${esc(r.name)}</span><div class="s">${esc(r.accName)}</div>${P ? `<button class="btn xs" data-tikprod="${esc(key)}" style="margin-top:6px">Xem sản phẩm</button>` : ''}</div></div></td>
       <td>${r.cost ? vnd(r.cost) : '0đ'}${dd(r.cost, pr && pr.cost, 'n', true)}</td><td><b>${nf.format(r.orders)}</b>${dd(r.orders, pr && pr.orders, 'up', true)}</td><td>${r.orders ? vnd(r.cpo) : '—'}${dd(r.cpo, pr && pr.cpo, 'down', r.orders && pr && pr.orders)}</td><td>${r.rev ? vnd(r.rev) : '—'}${dd(r.rev, pr && pr.rev, 'up', true)}</td>
-      <td><b class="${tikRoiCls(r.roi, r.roiT, r.cost)}">${r.cost ? roiF(r.roi) : '—'}</b>${dd(r.roi, pr && pr.roi, 'up', r.cost && pr && pr.cost)}</td><td>${r.roiT ? roiF(r.roiT) : '—'}</td><td>${r.budget ? vnd(r.budget) : (r.maxB ? 'Tối đa' : '—')}${pace}</td>
-      <td>${nf.format(r.views)}${dd(r.views, pr && pr.views, 'up', true)}</td><td>${r.views ? vnd(r.cpv) : '—'}</td><td>${nf.format(r.v10)}</td><td>${nf.format(r.follows)}</td></tr>`;
+      <td><b class="${tikRoiCls(r.roi, r.roiT, r.cost)}">${r.cost ? roiF(r.roi) : '—'}</b>${dd(r.roi, pr && pr.roi, 'up', r.cost && pr && pr.cost)}</td><td>${r.roiT ? roiF(r.roiT) : '—'}</td><td>${tikProfitTd(r)}</td><td>${r.budget ? vnd(r.budget) : (r.maxB ? 'Tối đa' : '—')}${pace}</td>
+      ${P ? '' : `<td>${nf.format(r.views)}${dd(r.views, pr && pr.views, 'up', true)}</td><td>${r.views ? vnd(r.cpv) : '—'}</td><td>${nf.format(r.v10)}</td><td>${nf.format(r.follows)}</td>`}</tr>`;
   });
-  h += `</tbody></table></div>`;
-  const wrapOld = $('tikWrap'), sx = wrapOld ? wrapOld.scrollLeft : 0;
-  el.innerHTML = h; const w2 = $('tikWrap'); if (w2) w2.scrollLeft = sx;
+  return h + '</tbody></table></div>';
 }
 function tikFind(key) { const [a, id] = String(key).split(':'); return tikRows().find(r => r.accId === a && r.id === id) || (TIK.data || []).flatMap(x => x.cur.map(c => Object.assign({ accId: x.acc.id, accName: x.acc.name }, c))).find(r => r.accId === a && r.id === id); }
 function tikConfirm(msg, fn) {
@@ -5096,7 +5229,7 @@ function tikPick(id) {
 }
 function tikSettingsHtml() {
   const c = tikCfg();
-  return `<div class="h2">🎵 TikTok Ads (GMV Max LIVE)</div><div class="card">
+  return `<div class="h2">🎵 TikTok Ads (GMV Max)</div><div class="card">
     <div class="hint" style="margin:0 0 6px">Dán địa chỉ Cloudflare Worker và mã khóa app. Token TikTok chỉ nằm trong Worker, không nằm trong app.</div>
     <label class="fl">Địa chỉ Worker</label><input id="tikUrl" class="field" value="${esc(c.url)}" placeholder="https://ads-tiktok-bridge.tenban.workers.dev" autocapitalize="off" autocorrect="off">
     <label class="fl">Mã khóa app (APP_KEY)</label><input id="tikKey" class="field" type="password" value="${esc(c.key)}" placeholder="Chuỗi bí mật bạn đã đặt trong Worker" autocapitalize="off" autocorrect="off">
@@ -5173,7 +5306,7 @@ applyNav();
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
   if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikview],[data-tikprod],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -5181,6 +5314,8 @@ document.addEventListener('click', ev => {
   if (ds.tab) { closeSheet(); switchTab(ds.tab); return; }
   if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
   if (ds.accopen !== undefined) { openAccPicker(); return; }
+  if (ds.tikview) { TIK.view = ds.tikview; TIK.more = false; renderTik(); return; }
+  if (ds.tikprod !== undefined) { openTikProducts(ds.tikprod); return; }
   if (ds.tikrange !== undefined) { TIK.range = ds.tikrange; LS.set('ao_tik_range', TIK.range); TIK.data = TIK.demo ? null : TIK.data; fetchTik(); return; }
   if (ds.tiksort !== undefined) { const kk = ds.tiksort; TIK.sort = { k: kk, d: TIK.sort.k === kk ? -TIK.sort.d : (kk === 'name' ? 1 : -1) }; renderTik(); return; }
   if (ds.tikcmp !== undefined) { TIK.cmp = t.checked; LS.set('ao_tik_cmp', TIK.cmp); fetchTik(); return; }
@@ -5245,6 +5380,7 @@ document.addEventListener('click', ev => {
     case 'tikSaveCfg': tikSaveCfg(); break;
     case 'openLenqcTpl': switchTab('lenqc'); if (window.LENQC) LENQC.openTemplate(); break;
     case 'tikDelCfg': LS.del('ao_tik'); TIK.demo = false; TIK.data = null; TIK.err = ''; toast('Đã xoá kết nối TikTok'); renderSettings(); break;
+    case 'tikMore': TIK.more = true; renderTik(); break;
     case 'tikYes': { const f = window._tikPending; window._tikPending = null; if (f) f(); break; }
     case 'tikSave': tikSave(); break;
     case 'tikToggleSheet': { const E = window._tikEdit; const r = E && tikFind(E.key); if (r) tikConfirm((r.on ? 'Tắt' : 'Bật') + ' chiến dịch <b>' + esc(r.name) + '</b>?', () => tikSetStatus(E.key, !r.on)); break; }
@@ -5643,6 +5779,7 @@ const AO_WIDGET = {
     const btn = document.querySelector('#projSeg button[data-proj="' + p + '"]');
     if (currentProject !== p && btn) btn.click();
     if (currentProject !== p) { currentProject = p; LS.set('ao_project', p); }
+    if (p === 'TIK') { TIK.view = 'all'; switchTab('todo'); renderAll(); fetchTik(); return; }   // thông báo dừng tiêu sớm
     focusDay = key === 'yesterday' ? 'yesterday' : 'today'; switchTab('todo'); renderAll();
     if (!key || key === 'yesterday') { recFilter = 'all'; renderTodo(); return; }
     if (key.startsWith('filter:')) {
