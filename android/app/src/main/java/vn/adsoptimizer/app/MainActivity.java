@@ -208,6 +208,21 @@ public class MainActivity extends Activity {
       });
     }
     @JavascriptInterface public String later() { return Wake.takeLater(MainActivity.this); }
+    // Mục Phiên bản trong Cài đặt
+    @JavascriptInterface public int apk() { return Update.mine(MainActivity.this); }
+    @JavascriptInterface public void update() { Update.install(MainActivity.this); }
+    @JavascriptInterface public void refresh() {
+      new Thread(() -> {
+        Shell.refresh(MainActivity.this);
+        runOnUiThread(() -> {
+          String v = Shell.version(MainActivity.this);
+          if (isDestroyed()) return;
+          if (v.isEmpty() || v.equals(shown)) { web.evaluateJavascript("try{verFail()}catch(e){}", null); return; }
+          shown = v;
+          web.loadUrl(HOME);
+        });
+      }).start();
+    }
     @JavascriptInterface public void save(String name, String data) {
       String done = "Không lưu được file";
       if (Build.VERSION.SDK_INT >= 29) try {

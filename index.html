@@ -4807,6 +4807,38 @@ async function bkLoad(skip) {
 }
 document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFile' && e.target.files[0]) bkRead(e.target.files[0]); });
 
+// ---------- PHIÊN BẢN ----------
+// Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
+const WEB_VER = '2.1.1', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
+function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
+function verHtml() {
+  const app = !!window.AdsApp, mine = apkMine(), newWeb = VER.web && VER.web !== WEB_VER, newApk = app && VER.apk && VER.apk > mine;
+  const row = (n, v, st) => `<div class="bbrow"><div class="sm b">${n}<div class="xs muted" style="font-weight:400;margin-top:2px">${v}</div></div><div class="sm" style="text-align:right">${st}</div></div>`;
+  const ok = '<span class="good">Mới nhất</span>', un = '<span class="muted">Chưa kiểm tra</span>';
+  let h = row('Giao diện', WEB_VER + ' · ' + WEB_DATE, newWeb ? '<b>Có bản ' + esc(VER.web) + '</b>' : VER.web ? ok : un);
+  if (app) h += row('App Android', mine ? '1.0.' + mine : 'Bản cũ, chưa đọc được số', newApk ? '<b>Có bản 1.0.' + VER.apk + '</b>' : VER.apk ? ok : un);
+  h += `<div class="acts" style="margin-top:10px"><button class="btn ${newWeb || newApk ? '' : 'p'}" data-act="verCheck" ${VER.busy ? 'disabled' : ''}>${VER.busy ? 'Đang kiểm tra…' : 'Kiểm tra cập nhật'}</button>${newWeb ? '<button class="btn p" data-act="verWeb">Cập nhật giao diện</button>' : ''}${newApk ? (mine ? '<button class="btn p" data-act="verApk">Cập nhật app</button>' : `<a class="btn p" href="${APK_URL}" target="_blank" rel="noopener">Tải app mới</a>`) : ''}</div>`;
+  if (newApk && !mine) h += '<div class="hint">Tải xong thì mở file để cài đè lên app cũ. Đừng gỡ app cũ, kẻo mất cài đặt trên máy này.</div>';
+  if (VER.err || VER.msg) h += `<div class="hint ${VER.err ? 'bad' : ''}">${esc(VER.err || VER.msg)}</div>`;
+  return h;
+}
+function verDraw() { if ($('verCard')) $('verCard').innerHTML = verHtml(); }
+async function verCheck() {
+  if (VER.busy) return; VER.busy = true; VER.err = VER.msg = ''; verDraw();
+  const bad = [];
+  try { const t = await (await fetch('/?v=' + Date.now(), { cache: 'no-store' })).text(), m = /const WEB_VER = '([\d.]+)'/.exec(t); if (!m) throw 0; VER.web = m[1]; } catch (e) { bad.push('giao diện'); }
+  if (window.AdsApp) try { const j = await (await fetch('https://api.github.com/repos/huypqbluewind-dotcom/telegram111/releases/tags/android', { cache: 'no-store' })).json(), m = /(\d+)\s*$/.exec(j.name || ''); if (!m) throw 0; VER.apk = +m[1]; } catch (e) { bad.push('app Android'); }
+  VER.busy = false; if (bad.length) VER.err = 'Chưa kiểm tra được ' + bad.join(' và ') + '. Xem lại mạng rồi thử lại.';
+  verDraw();
+}
+function verWeb() {
+  if (!window.AdsApp) { location.reload(); return; }
+  if (AdsApp.refresh) { VER.msg = 'Đang tải giao diện mới…'; verDraw(); AdsApp.refresh(); return; }
+  VER.msg = 'Hãy tắt hẳn app rồi mở lại, có thể cần làm hai lần.'; verDraw();
+}
+// App Android gọi lại khi không tải được giao diện mới (tải được thì trang tự mở lại)
+window.verFail = () => { VER.msg = ''; VER.err = 'Chưa tải được giao diện mới, thử lại sau.'; verDraw(); };
 // ---------- ĐỒNG BỘ ----------
 async function syncDerive(pass) {
   const m = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
@@ -4993,7 +5025,8 @@ function renderSettings() {
       <div class="acts"><button class="btn ghost" data-act="resetRules">Khôi phục mặc định</button></div>
     </div></details>
     <div class="acts" style="margin-top:14px"><button class="btn p grow" data-act="saveSettings">Lưu cài đặt</button></div>
-    <p class="hint" style="margin-top:14px">Phiên bản Optimizer 2.0 · Meta Graph API ${API_VER} · Giờ tính theo Việt Nam (GMT+7).</p>`;
+    <div class="h2" style="margin-top:16px">📦 Phiên bản và cập nhật</div><div class="card" id="verCard">${verHtml()}</div>
+    <p class="hint" style="margin-top:14px">Meta Graph API ${API_VER} · Giờ tính theo Việt Nam (GMT+7).</p>`;
 }
 function saveSettings() {
   const old = JSON.stringify([S.events, S.attribution, S.excluded]);
@@ -5542,6 +5575,9 @@ document.addEventListener('click', ev => {
     case 'tikSaveCfg': tikSaveCfg(); break;
     case 'openLenqcTpl': switchTab('lenqc'); if (window.LENQC) LENQC.openTemplate(); break;
     case 'tikDelCfg': LS.del('ao_tik'); TIK.demo = false; TIK.data = null; TIK.err = ''; toast('Đã xoá kết nối TikTok'); renderSettings(); break;
+    case 'verCheck': verCheck(); break;
+    case 'verWeb': verWeb(); break;
+    case 'verApk': try { AdsApp.update(); } catch (e) { toast('Chưa cập nhật được', 'err'); } break;
     case 'syncIn': syncJoin(); break;
     case 'syncSetup': syncJoin({}); break;
     case 'syncNow': syncNow().then(() => toast(SYNC.err || 'Đã đồng bộ', SYNC.err ? 'err' : 'ok')); break;
