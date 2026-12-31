@@ -20,6 +20,9 @@
 //   GET  /changes?advertiser_id=&store_id=              nhật ký đổi ngân sách, ROI, bật/tắt và kết quả trước/sau
 //   GET  /live-videos?advertiser_id=&campaign_id=      3 ngày gần nhất: từng video trong chiến dịch LIVE tốn bao nhiêu
 //   GET  /potential?advertiser_id=                      sản phẩm bán được trong live 30 ngày mà chưa có trong chiến dịch sản phẩm
+//   GET  /suggest?advertiser_id=&ids=                  ROI nên đặt cho camp sản phẩm mới: gợi ý của TikTok và kết quả camp cũ
+//   GET  /tests?advertiser_id=                          chấm các camp sản phẩm đang bật theo quy tắc test
+//   POST /create  {advertiser_id, ids, name, budget, roi, aov, rec}   tạo camp sản phẩm mới, chạy ngay
 //   POST /video   {advertiser_id, campaign_id, item_id, on, title, name, spu}   loại hoặc thêm lại video
 //   POST /status  {advertiser_id, campaign_id, status: "ENABLE"|"DISABLE"}
 //   POST /update  {advertiser_id, campaign_id, budget?, roas_bid?}
@@ -219,11 +222,11 @@ async function trackChanges(env, sh, list) {
 async function changes(env, sh) {
   const log = ((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 40), today = vnNow().day; if (!log.length) return [];
   const days = {};
-  if (log.some(x => x.f !== 'on')) for (const kind of ['LIVE', 'PRODUCT']) rowsOf(await report(env, sh.adv, sh.store, addDay(today, -29), today, ['campaign_id', 'stat_time_day'], ['cost', 'orders', 'gross_revenue'], { gmv_max_promotion_types: [kind], campaign_ids: [...new Set(log.map(x => x.id))] }, { page_size: 1000 }))
+  if (log.some(x => x.f !== 'on' && x.f !== 'new')) for (const kind of ['LIVE', 'PRODUCT']) rowsOf(await report(env, sh.adv, sh.store, addDay(today, -29), today, ['campaign_id', 'stat_time_day'], ['cost', 'orders', 'gross_revenue'], { gmv_max_promotion_types: [kind], campaign_ids: [...new Set(log.map(x => x.id))] }, { page_size: 1000 }))
     .forEach(x => { days[x.dimensions.campaign_id + '|' + String(x.dimensions.stat_time_day).slice(0, 10)] = x.metrics; });
   const avg = (id, L) => { const g = L.map(d => days[id + '|' + d]).filter(Boolean); if (!g.length) return null; const z = f => g.reduce((q, m) => q + num(m[f]), 0); const c = z('cost'), v = z('gross_revenue'); return { n: g.length, cost: c / g.length, orders: z('orders') / g.length, rev: v / g.length, roi: c ? v / c : 0 }; };
   return log.map(x => {
-    if (x.f === 'on') return x;
+    if (x.f === 'on' || x.f === 'new') return x;
     const d = new Date(x.t + VN).toISOString().slice(0, 10), before = [3, 2, 1].map(k => addDay(d, -k)), after = [1, 2, 3].map(k => addDay(d, k)).filter(y => y < today);
     const mix = log.some(y => y !== x && y.id === x.id && y.f !== 'on' && y.f !== x.f && Math.abs(y.t - x.t) < 3 * 864e5) || log.some(y => y !== x && y.id === x.id && y.f === x.f && Math.abs(y.t - x.t) < 3 * 864e5);
     return Object.assign({}, x, { before: avg(x.id, before), after: after.length ? avg(x.id, after) : null, mix });
@@ -274,6 +277,59 @@ async function potential(env, sh) {
   return res;
 }
 
+// ---------- Tạo camp sản phẩm và quy tắc test ----------
+async function suggestRoi(env, sh, ids) {
+  const end = vnNow().day, j = await tiktok(env, 'gmv_max/bid/recommend/', { query: { advertiser_id: sh.adv, store_id: sh.store, shopping_ads_type: 'PRODUCT', optimization_goal: 'VALUE', item_group_ids: ids } });
+  const rec = j.code === 0 ? num((j.data || {}).roas_bid) : 0;
+  const past = rowsOf(await report(env, sh.adv, sh.store, addDay(end, -360), end, ['campaign_id'], PRODUCT_CAMPAIGN_METRICS, { gmv_max_promotion_types: ['PRODUCT'] }))
+    .map(x => ({ roiT: num(x.metrics.roas_bid), cost: num(x.metrics.cost), orders: num(x.metrics.orders), rev: num(x.metrics.gross_revenue) })).filter(x => x.orders >= 5 && x.cost >= 50000 && x.roiT).sort((a, b) => b.rev - a.rev).slice(0, 6);
+  const good = past.filter(x => x.roiT >= rec && x.rev / x.cost >= x.roiT * 0.9)[0];   // camp cũ đặt ROI không thấp hơn gợi ý mà vẫn đạt
+  return { rec, past, roi: good ? good.roiT : rec || 8, from: good ? 'past' : rec ? 'tiktok' : 'default' };
+}
+async function createCampaign(env, sh, b) {
+  const today = vnNow().day, all = await campaigns(env, sh, addDay(today, -29), today);
+  const info = async c => { if (!c) return {}; const j = await tiktok(env, 'campaign/gmv_max/info/', { query: { advertiser_id: sh.adv, campaign_id: c.id } }); return j.code === 0 ? j.data || {} : {}; };
+  const P = await info(all.filter(c => c.kind === 'PRODUCT' && c.on)[0]), bc = P.store_authorized_bc_id || (await info(all.filter(c => c.kind === 'LIVE').sort((x, y) => y.on - x.on || y.cost - x.cost)[0])).store_authorized_bc_id;
+  if (!bc) return { code: 400, message: 'Không lấy được mã doanh nghiệp của shop' };
+  let who = P.identity_list || [];   // dùng lại đúng các kênh của camp sản phẩm đang chạy
+  if (!who.length) { const j = await tiktok(env, 'gmv_max/identity/get/', { query: { advertiser_id: sh.adv, store_id: sh.store, store_authorized_bc_id: bc } }); if (j.code !== 0) return j; who = ((j.data || {}).identity_list || []).filter(x => x.product_gmv_max_available && x.identity_type === 'TTS_TT'); }
+  const ident = who.map(x => { const o = { identity_id: x.identity_id, identity_type: x.identity_type }; ['store_id', 'identity_authorized_bc_id', 'identity_authorized_shop_id'].forEach(f => { if (x[f]) o[f] = x[f]; }); return o; }).slice(0, 20);
+  const body = { advertiser_id: sh.adv, request_id: String(Date.now()) + String(Math.floor(Math.random() * 1000)).padStart(3, '0'), store_id: sh.store, store_authorized_bc_id: bc, shopping_ads_type: 'PRODUCT', optimization_goal: 'VALUE', deep_bid_type: 'VO_MIN_ROAS', roas_bid: Math.round(b.roi * 10) / 10, budget: b.budget,
+    schedule_type: 'SCHEDULE_FROM_NOW', schedule_start_time: new Date(Date.now()).toISOString().slice(0, 19).replace('T', ' '), campaign_name: b.name, product_specific_type: 'CUSTOMIZED_PRODUCTS', item_group_ids: b.ids, product_video_specific_type: 'AUTO_SELECTION' };
+  if (ident.length) body.identity_list = ident;
+  const j = await tiktok(env, 'campaign/gmv_max/create/', { method: 'POST', body }); if (j.code !== 0) return j;
+  const id = String((j.data || {}).campaign_id || ''), key = 'tests:' + sh.adv;
+  if (id) {
+    const T = (await getRow(env, key)).v || {}; T[id] = { t: Date.now(), aov: num(b.aov), rec: num(b.rec) };
+    await put(env, key, Object.fromEntries(Object.entries(T).sort((x, y) => y[1].t - x[1].t).slice(0, 30)));
+    await put(env, 'log:' + sh.adv, [{ t: Date.now(), id, name: b.name, f: 'new', a: body.roas_bid, b: b.budget }].concat((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 200));
+  }
+  return { code: 0, id };
+}
+/** Quy tắc test. cap = tiền quảng cáo tối đa cho một đơn. Tiêu gấp 3 lần cap mà 0 đơn thì gần như chắc là không đạt. */
+function judge(t) {
+  const cap = t.aov / t.roiT, roi = t.cost ? t.rev / t.cost : 0, floor = t.rec || 7, stop = 3 * cap, R = (v, text, x) => Object.assign({ v, text, stop, roi }, x);
+  if (!t.orders && t.cost >= stop) return R('stop', `Đã tiêu ${vnd(t.cost)} mà chưa có đơn, vượt mức dừng ${vnd(stop)}. Nên tắt camp, đổi sản phẩm hoặc video rồi test lại.`);
+  if (t.days < 3) return R('wait', `Mới chạy ${t.days} ngày đủ. Để yên đến khi đủ 3 ngày, đừng đổi ngân sách hay ROI.`);
+  if (!t.orders) { const n = Math.max(floor, t.roiT - (t.roiT > 8 ? 2 : 1)); return n < t.roiT ? R('low', `Đủ 3 ngày mà mới tiêu ${vnd(t.cost)}, TikTok khó tìm khách ở ROI ${x1(t.roiT)}. Nên hạ còn ${x1(n)}, đừng hạ dưới ROI hòa vốn.`, { set: n }) : R('swap', `Đủ 3 ngày mà vẫn ít tiêu dù ROI đã ở ${x1(t.roiT)}. Đừng hạ nữa, nên đổi sản phẩm hoặc thêm video.`); }
+  if (t.cost >= stop && roi < t.roiT * 0.7) return R('drop', `ROI ${x1(roi)}, thấp hơn nhiều so với mục tiêu ${x1(t.roiT)}. Vào Chấm điểm để bỏ sản phẩm và video chỉ tốn tiền.`);
+  if (t.orders >= 5 && roi >= t.roiT) return t.budget && t.cost / (t.days + 1) >= t.budget * 0.7 ? R('up', `${t.orders} đơn, ROI ${x1(roi)} và gần hết ngân sách. Có thể tăng ngân sách 20%.`, { setB: Math.round(t.budget * 1.2 / 1000) * 1000 }) : R('keep', `${t.orders} đơn, ROI ${x1(roi)}, đang đạt. Chưa dùng hết ngân sách nên giữ nguyên.`);
+  return R('keep', `Có ${t.orders} đơn, ROI ${x1(roi)}. Chưa đủ rõ để kết luận, để chạy tiếp đến 5 đơn.`);
+}
+async function tests(env, sh) {
+  const today = vnNow().day, cs = (await campaigns(env, sh, today, today)).filter(c => c.kind === 'PRODUCT' && c.on).slice(0, 6); if (!cs.length) return [];
+  const T = (await getRow(env, 'tests:' + sh.adv)).v || {}, log = (await getRow(env, 'log:' + sh.adv)).v || [], from = addDay(today, -13), day = t => new Date(t + VN).toISOString().slice(0, 10), D = {};
+  rowsOf(await report(env, sh.adv, sh.store, from, today, ['campaign_id', 'stat_time_day'], ['cost', 'orders', 'gross_revenue'], { gmv_max_promotion_types: ['PRODUCT'], campaign_ids: cs.map(c => c.id) }, { page_size: 1000 })).forEach(x => (D[x.dimensions.campaign_id] = D[x.dimensions.campaign_id] || []).push({ d: String(x.dimensions.stat_time_day).slice(0, 10), c: num(x.metrics.cost), o: num(x.metrics.orders), v: num(x.metrics.gross_revenue) }));
+  let shop = 0; if (cs.some(c => !(T[c.id] || {}).aov)) { let o = 0, v = 0; rowsOf(await report(env, sh.adv, sh.store, from, today, ['campaign_id'], ['orders', 'gross_revenue'], { gmv_max_promotion_types: ['LIVE'] })).forEach(x => { o += num(x.metrics.orders); v += num(x.metrics.gross_revenue); }); shop = o ? v / o : 0; }
+  return cs.map(c => {
+    const L = (D[c.id] || []).sort((a, b) => a.d < b.d ? -1 : 1), first = T[c.id] ? day(T[c.id].t) : (L.find(x => x.c > 0) || {}).d || today, ch = log.find(x => x.id === c.id && (x.f === 'budget' || x.f === 'roi'));
+    let start = ch && addDay(day(ch.t), 1) > first ? addDay(day(ch.t), 1) : first; if (start < from) start = from;
+    const W = L.filter(x => x.d >= start), z = f => W.reduce((q, x) => q + x[f], 0), orders = z('o'), rev = z('v');
+    const t = { id: c.id, name: c.name, start, days: Math.max(0, Math.round((Date.parse(today) - Date.parse(start)) / 864e5)), cost: z('c'), orders, rev, roiT: c.roiT || 8, budget: c.budget, aov: orders >= 3 ? rev / orders : (T[c.id] || {}).aov || shop || 200000, rec: (T[c.id] || {}).rec || 0 };
+    return Object.assign(t, judge(t));
+  });
+}
+
 // ---------- Báo cáo 8h sáng ----------
 function advice(c) {
   const roi = c.cost ? c.rev / c.cost : 0, n = '“' + (c.name.length > 40 ? c.name.slice(0, 38) + '…' : c.name) + '”';
@@ -291,7 +347,9 @@ async function morning(env, chat, n) {
     const day = rowsOf(await report(env, sh.adv, sh.store, addDay(y, -7), y, ['advertiser_id', 'stat_time_day'], DAILY_METRICS, { gmv_max_promotion_types: ['LIVE', 'PRODUCT'] })).map(x => ({ d: String(x.dimensions.stat_time_day).slice(0, 10), c: num(x.metrics.cost), o: num(x.metrics.orders), v: num(x.metrics.gross_revenue) }));
     const t = day.find(x => x.d === y) || { c: 0, o: 0, v: 0 }, p = day.filter(x => x.d < y), av = p.reduce((q, x) => q + x.v, 0) / (p.length || 1), df = av ? Math.round((t.v / av - 1) * 100) : 0;
     out2.push('', sh.name.toUpperCase(), `Chi ${vnd(t.c)} · ${t.o} đơn · thu ${vnd(t.v)}`, `ROI ${t.c ? x1(t.v / t.c) : '—'}${av ? ` · doanh thu ${df >= 0 ? 'cao hơn' : 'thấp hơn'} TB 7 ngày ${Math.abs(df)}%` : ''}`);
-    (await campaigns(env, sh, y, y)).forEach(c => { const a = advice(c); if (a) todo.push([a[0], sh.name + ': ' + a[1]]); });
+    const T = await tests(env, sh).catch(() => []), done = new Set(T.map(t => t.id));
+    T.forEach(t => { const w = { stop: 6, low: 4, swap: 4, drop: 4, up: 3 }[t.v]; if (w) todo.push([w, `${sh.name}: “${t.name.slice(0, 38)}” (test): ${t.text}`]); });
+    (await campaigns(env, sh, y, y)).forEach(c => { if (done.has(c.id)) return; const a = advice(c); if (a) todo.push([a[0], sh.name + ': ' + a[1]]); });
   }
   todo.sort((a, b) => b[0] - a[0]);
   out2.push('', todo.length ? 'VIỆC NÊN LÀM HÔM NAY' : '✅ Không có việc gấp.'); todo.slice(0, 3).forEach((x, i) => out2.push((i + 1) + '. ' + x[1]));
@@ -455,6 +513,17 @@ export default {
       if (p === '/live-videos' || p === '/potential') {
         const sh = SHOPS.find(x => x.adv === q.get('advertiser_id')), id = q.get('campaign_id'); if (!sh || (p === '/live-videos' && !isId(id))) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
         return out(env, { code: 0, data: p === '/potential' ? await potential(env, sh) : await liveVideos(env, sh, id) });
+      }
+      if (p === '/suggest' || p === '/tests') {
+        const sh = SHOPS.find(x => x.adv === q.get('advertiser_id')), ids = (q.get('ids') || '').split(',').filter(Boolean); if (!sh || (p === '/suggest' && (!ids.length || ids.length > 20 || !ids.every(isId)))) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+        return out(env, { code: 0, data: p === '/tests' ? { list: await tests(env, sh) } : await suggestRoi(env, sh, ids) });
+      }
+      if (p === '/create' && req.method === 'POST') {
+        const b = await req.json(), sh = SHOPS.find(x => x.adv === b.advertiser_id), ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(String))] : [], name = String(b.name || '').trim();
+        if (!sh || !ids.length || ids.length > 20 || !ids.every(isId) || !name || name.length > 100) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+        if (!Number.isInteger(b.budget) || b.budget < 50000 || b.budget > 5000000) return out(env, { code: 400, message: 'Ngân sách phải từ 50.000đ đến 5.000.000đ' }, 400);
+        if (!(b.roi >= 1 && b.roi <= 100)) return out(env, { code: 400, message: 'ROI phải từ 1 đến 100' }, 400);
+        return out(env, await createCampaign(env, sh, { ids, name, budget: b.budget, roi: +b.roi, aov: b.aov, rec: b.rec }));
       }
       if (p === '/video' && req.method === 'POST') {
         const b = await req.json(), sh = SHOPS.find(x => x.adv === b.advertiser_id), spu = Array.isArray(b.spu) ? b.spu.map(String) : [];

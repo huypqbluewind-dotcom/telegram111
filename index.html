@@ -4810,7 +4810,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFi
 
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.4.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.5.0', WEB_DATE = '31/12/2026', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -5407,14 +5407,64 @@ function tikPotentialHtml() {
   if (!d) return head + `<div class="card empty">${esc(L.err || 'Đang tìm sản phẩm…')}</div>`;
   const pr = tikRows().filter(r => r.kind === 'PRODUCT' && r.on && r.roiT), T = tikBe(a.id) || (pr[0] && pr[0].roiT) || 0;
   const g = x => x.orders < 3 ? 'few' : x.stock === undefined ? 'run' : !x.ok || x.stock < 20 ? 'stock' : 'run';
-  const row = x => { const av = x.rev / x.orders; return `<div class="bbrow"><div class="sm b"><div class="clamp2">${esc(x.name)}</div><div class="xs muted" style="font-weight:400;margin-top:2px">${x.stock === undefined ? 'chưa rõ tồn kho' : !x.stock ? '<span class="bad">hết hàng</span>' : x.stock < 20 ? `<span class="warn">còn ${x.stock}</span>` : 'còn ' + nf.format(x.stock)}${!x.ok && x.stock ? ' · <span class="bad">chưa chạy quảng cáo được</span>' : ''}${T ? ' · tối đa ' + vnd(av / T) + ' quảng cáo/đơn' : ''}</div></div><div class="sm num" style="text-align:right"><b>${nf.format(x.orders)} đơn</b><div class="xs muted">${k(x.rev)}<br>${k(av)}/đơn</div></div></div>`; };
-  const S = k0 => d.list.filter(x => g(x) === k0), run = S('run'), st = S('stock'), few = S('few');
+  const S0 = TIK_SEL[a.id] = TIK_SEL[a.id] || Object.fromEntries(d.list.filter(x => g(x) === 'run' && x.stock !== undefined).slice(0, 5).map(x => [x.id, true])), can = x => x.stock === undefined || (x.ok && x.stock >= 20);
+  const row = x => { const av = x.rev / x.orders; return `<div class="bbrow"><label class="sm b" style="display:flex;gap:10px;align-items:flex-start">${can(x) ? `<input type="checkbox" class="chk" data-tiksel="${esc(x.id)}" ${S0[x.id] ? 'checked' : ''} aria-label="Chọn sản phẩm" style="flex:none">` : ''}<span style="display:block;min-width:0"><span class="clamp2">${esc(x.name)}</span><span class="xs muted" style="display:block;font-weight:400;margin-top:2px">${x.stock === undefined ? 'chưa rõ tồn kho' : !x.stock ? '<span class="bad">hết hàng</span>' : x.stock < 20 ? `<span class="warn">còn ${x.stock}</span>` : 'còn ' + nf.format(x.stock)}${!x.ok && x.stock ? ' · <span class="bad">chưa chạy quảng cáo được</span>' : ''}${T ? ' · tối đa ' + vnd(av / T) + ' quảng cáo/đơn' : ''}</span></span></label><div class="sm num" style="text-align:right"><b>${nf.format(x.orders)} đơn</b><div class="xs muted">${k(x.rev)}<br>${k(av)}/đơn</div></div></div>`; };
+  const nSel = Object.values(S0).filter(Boolean).length, S = k0 => d.list.filter(x => g(x) === k0), run = S('run'), st = S('stock'), few = S('few');
   return head + `<div class="card" style="padding:10px 12px"><p class="hint" style="margin:0">Bán được trong live 30 ngày qua mà chưa có trong chiến dịch sản phẩm.${T ? ' Tiền quảng cáo tối đa tính theo ROI cần đạt ' + roiF(T) + '.' : ''}</p>
     ${d.stock ? '' : '<div class="banner warn" style="margin-top:8px">Chưa lấy được tồn kho từ TikTok' + (d.why ? ': ' + esc(d.why) : '') + '. Kiểm tra hàng trước khi chạy.</div>'}
     <div class="sm b good" style="margin-top:10px">Nên thử (${run.length})</div>${run.slice(0, 8).map(row).join('') || '<div class="empty">Chưa có sản phẩm nào từ 3 đơn và còn đủ hàng.</div>'}
     ${st.length ? `<div class="sm b warn" style="margin-top:12px">Nhập thêm hàng rồi mới chạy (${st.length})</div>${st.slice(0, 8).map(row).join('')}` : ''}
     ${few.length ? `<details style="margin-top:10px"><summary class="sm b">Mới có 1 đến 2 đơn (${few.length}) ▾</summary>${few.slice(0, 15).map(row).join('')}</details>` : ''}
-    <p class="hint" style="margin:8px 0 0">Thêm sản phẩm vào chiến dịch trong TikTok Ads. Đơn trong live gồm cả đơn tự nhiên nên hãy thử với ngân sách nhỏ trước.</p></div>`;
+    <div class="acts" style="margin-top:12px"><button class="btn p grow" id="tikNew" data-act="tikNew" ${nSel ? '' : 'disabled'}>${nSel ? `Tạo camp test với ${nSel} món` : 'Chọn sản phẩm để tạo camp'}</button></div>
+    <p class="hint" style="margin:8px 0 0">Đơn trong live gồm cả đơn tự nhiên nên hãy thử với ngân sách nhỏ trước.</p></div>`;
+}
+// ---------- Tạo camp test và quy tắc test ----------
+const TIK_TS = {}, TIK_SEL = {};
+const TIK_TV = { stop: ['Nên tắt', 'bad'], low: ['Hạ ROI', 'warn'], swap: ['Đổi sản phẩm', 'warn'], drop: ['Lọc bớt', 'warn'], up: ['Tăng ngân sách', 'good'], keep: ['Giữ nguyên', 'good'], wait: ['Chờ đủ 3 ngày', 'muted'] };
+function tikTestHtml() {
+  if (TIK.demo) return '';
+  const a = tikAccs()[0], L = tikLoad(TIK_TS, a.id, 'prod', '/tests', { advertiser_id: a.id }), d = L.data, be = tikBe(a.id);
+  let h = '<div class="h2" style="margin-top:16px">📏 Quy tắc test</div>';
+  if (!d) return h + `<div class="card empty">${esc(L.err || 'Đang chấm camp theo quy tắc…')}</div>`;
+  h += d.list.map(t => {
+    const V = TIK_TV[t.v] || TIK_TV.keep, key = a.id + ':' + t.id, low = t.v === 'low' && be && t.set < be, set = low ? Math.ceil(be * 10) / 10 : t.set;
+    const txt = low ? (set < t.roiT ? `Đủ 3 ngày mà ít tiêu. Chỉ nên hạ còn ${roiF(set)}, đúng mức hòa vốn của bạn.` : 'Ít tiêu nhưng ROI đã sát hòa vốn. Đừng hạ nữa, nên đổi sản phẩm hoặc thêm video.') : t.text;
+    const btn = t.v === 'stop' ? `<button class="btn xs" data-tiktog="${esc(key)}">Tắt camp</button>` : (t.v === 'low' && set < t.roiT) || t.v === 'up' ? `<button class="btn xs" data-tikset="${esc([key, t.v === 'low' ? set : '', t.setB || ''].join('|'))}">${t.v === 'up' ? 'Tăng lên ' + vnd(t.setB) : 'Hạ ROI còn ' + roiF(set)}</button>` : '';
+    return `<div class="card" style="padding:10px 12px;margin-bottom:8px"><div class="row" style="justify-content:space-between;gap:8px;align-items:flex-start"><div class="sm b clamp2">${esc(t.name)}</div><b class="sm ${V[1]}" style="white-space:nowrap">${V[0]}</b></div>
+      <div class="xs muted" style="margin-top:2px">Từ ${ddmm(t.start)} · chi ${vnd(t.cost)} · ${nf.format(t.orders)} đơn · ROI ${t.cost ? roiF(t.roi) : '—'} / ${roiF(t.roiT)}</div><div class="sm" style="margin-top:6px;line-height:1.5">${esc(txt)}</div>${btn ? `<div class="acts" style="margin-top:8px">${btn}</div>` : ''}</div>`;
+  }).join('') || '<div class="card empty">Chưa có camp sản phẩm nào đang bật.</div>';
+  return h + `<details><summary class="sm b">Quy tắc gồm những gì ▾</summary><div class="card sm" style="padding:10px 12px;line-height:1.6;margin-top:6px"><b>1. Dừng lỗ:</b> tiêu gấp 3 lần tiền tối đa cho một đơn mà chưa có đơn thì tắt, không cần chờ đủ ngày.<br><b>2. Để yên 3 ngày:</b> không đổi ngân sách, ROI. Mỗi lần đổi là tính lại từ đầu.<br><b>3. Ít tiêu, chưa có đơn sau 3 ngày:</b> hạ ROI 1 đến 2 điểm, không dưới hòa vốn.<br><b>4. Từ 5 đơn, đạt ROI và gần hết ngân sách:</b> tăng ngân sách 20%, rồi lại chờ 3 ngày.<br><b>5. ROI dưới 70% mục tiêu:</b> bỏ sản phẩm và video chỉ tốn tiền.</div></details>`;
+}
+function tikSelBtn() { const S = TIK_SEL[TIK.shop] || {}, n = Object.values(S).filter(Boolean).length, b = $('tikNew'); if (b) { b.disabled = !n; b.textContent = n ? `Tạo camp test với ${n} món` : 'Chọn sản phẩm để tạo camp'; } }
+async function tikNewCamp() {
+  const a = tikAccs()[0], P = (TIK_PT[a.id] || {}).data, S = TIK_SEL[a.id] || {}; if (!P) return;
+  const L = P.list.filter(x => S[x.id]).slice(0, 20); if (!L.length) return;
+  const o = L.reduce((q, x) => q + x.orders, 0), aov = o ? L.reduce((q, x) => q + x.rev, 0) / o : 0, be = tikBe(a.id), N = window._tikNew = { acc: a.id, ids: L.map(x => x.id), aov, step: 0 };
+  openSheet(`<div class="grab"></div><div class="b lg">Tạo camp test cho ${esc(a.short)}</div><div class="xs muted" style="margin-top:4px;line-height:1.6">${L.map(x => '• ' + esc(x.name)).join('<br>')}</div><div id="tikNewBody"><div class="empty">Đang lấy ROI gợi ý…</div></div>`);
+  let R; try { R = (await tikCall('GET', '/suggest', { advertiser_id: a.id, ids: N.ids.join(',') })).data; } catch (e) { const x = $('tikNewBody'); if (x) x.innerHTML = '<div class="empty bad">' + esc(e.code === 404 ? 'Cần cập nhật Cloudflare Worker để dùng phần này.' : 'Không lấy được gợi ý: ' + e.message) + '</div>'; return; }
+  const box = $('tikNewBody'); if (!box || window._tikNew !== N) return;
+  N.rec = R.rec; const min = be * 1.1, up = min > R.roi, roi = Math.ceil((up ? min : R.roi) * 10 - 1e-6) / 10, g = R.past.find(x => x.roiT === R.roi);
+  const why = [R.rec ? 'TikTok gợi ý ROI ' + roiF(R.rec) : 'TikTok chưa trả gợi ý ROI'].concat(R.past.slice(0, 3).map(x => `Camp cũ đặt ${roiF(x.roiT)}: chi ${k(x.cost)}, ${x.orders} đơn, ROI thật ${roiF(x.rev / x.cost)}`), be ? 'ROI hòa vốn của bạn: ' + roiF(be) : 'Chưa nhập biên lãi nên chưa biết ROI hòa vốn');
+  box.innerHTML = `<label class="fl">Tên camp</label><input id="tnName" class="field" maxlength="100" value="${esc('Test sản phẩm ' + ddmm(vnDay(0)) + ' ' + new Date(Date.now() + 7 * 3600e3).toISOString().slice(11, 16))}">
+    <label class="fl">ROI mục tiêu</label><input id="tnRoi" class="field num" inputmode="decimal" value="${String(roi).replace('.', ',')}">
+    <div class="hint" style="margin-top:4px;line-height:1.6">${up ? '<b>Đặt cao hơn hòa vốn 10%.</b>' : g ? '<b>Theo camp cũ đã đạt ROI này.</b>' : ''}<br>${why.map(esc).join('<br>')}</div>
+    <label class="fl">Ngân sách mỗi ngày (đ)</label><input id="tnBud" class="field num money" inputmode="numeric" value="100.000">
+    <div id="tnMsg" class="hint" style="margin-top:8px"></div>
+    <div class="acts" style="margin-top:12px"><button class="btn p grow" id="tnBtn" data-act="tikNewGo">Tiếp tục</button><button class="btn grow" data-act="closeSheet">Huỷ</button></div>`;
+}
+async function tikNewGo() {
+  const N = window._tikNew, B = $('tnBtn'); if (!N || !B || N.busy) return;
+  const name = $('tnName').value.trim(), roi = parseFloat($('tnRoi').value.replace(',', '.')) || 0, bud = parseInt($('tnBud').value.replace(/\D/g, '')) || 0, be = tikBe(N.acc), sig = [name, roi, bud].join('|');
+  if (!name || !(roi >= 1 && roi <= 100) || bud < 50000) { $('tnMsg').innerHTML = '<span class="bad">Cần có tên, ROI từ 1 đến 100 và ngân sách từ 50.000đ.</span>'; N.step = 0; return; }
+  if (N.step !== sig) {
+    N.step = sig; B.textContent = 'Tạo và chạy ngay';
+    $('tnMsg').innerHTML = `<div class="banner warn"><b>Camp sẽ chạy và tiêu tiền ngay khi tạo.</b><br>${N.ids.length} sản phẩm · ROI ${roiF(roi)} · tối đa khoảng ${vnd(bud)}/ngày.${N.aov ? ` Mức dừng: tiêu ${vnd(3 * N.aov / roi)} mà chưa có đơn.` : ''}${be && roi < be ? '<br><span class="bad">ROI này thấp hơn hòa vốn ' + roiF(be) + ', có thể lỗ.</span>' : ''}<br>Camp mới dùng chung giới hạn ngân sách tài khoản với camp live.</div>`; return;
+  }
+  N.busy = true; B.disabled = true; B.textContent = 'Đang tạo…';
+  try {
+    await tikCall('POST', '/create', { advertiser_id: N.acc, ids: N.ids, name, budget: bud, roi, aov: N.aov, rec: N.rec || 0 });
+    TIK_SEL[N.acc] = {}; [TIK_PT, TIK_TS, TIK_LOG].forEach(c => { if (c[N.acc]) c[N.acc].at = 0; }); closeSheet(); toast('Đã tạo camp ' + name, 'ok'); setTimeout(fetchTik, 1500);
+  } catch (e) { N.step = 0; N.busy = false; const m = $('tnMsg'); if (m) { m.innerHTML = `<span class="bad">Chưa chắc đã tạo được: ${esc(e.message)}. Kiểm tra danh sách camp trước khi thử lại, tránh tạo trùng.</span>`; B.disabled = false; B.textContent = 'Thử lại'; } }
 }
 // ---------- Nhật ký thay đổi và kết quả trước/sau ----------
 const TIK_LOG = {};
@@ -5432,6 +5482,7 @@ function tikLogHtml() {
   const val = (x, v) => x.f === 'budget' ? vnd(v) : roiF(v), T = id => { const c = tikRows().find(z => z.id === id); return tikBe(TIK.shop) || (c && c.roiT) || 0; };
   return '<p class="hint" style="margin:0 0 8px">So trung bình mỗi ngày của 3 ngày trước và 3 ngày sau. Ngày thay đổi không tính.</p>' + L.data.list.map(x => {
     const head = `<div class="xs muted">${dateTimeVN(x.t)} · ${esc(x.name)}</div>`;
+    if (x.f === 'new') return `<div class="card" style="margin-bottom:8px;padding:10px 12px">${head}<div class="sm b" style="margin-top:3px">＋ Tạo camp test · ROI ${roiF(x.a)} · ${vnd(x.b)}/ngày</div></div>`;
     if (x.f === 'on') return `<div class="card" style="margin-bottom:8px;padding:10px 12px">${head}<div class="sm b" style="margin-top:3px">${x.b ? '▶ Bật chiến dịch' : '⏸ Tắt chiến dịch'}</div></div>`;
     const A = x.before, B = x.after, full = A && B && B.n >= 3; let v = ['Chưa đủ số để so', 'muted'];
     if (!A || (!A.cost && !A.rev)) v = ['Trước đó chưa chạy nên không so được', 'muted'];
@@ -5481,7 +5532,7 @@ function renderTik() {
   if (TIK.view === 'live') { el.innerHTML = h + (TIK.demo ? '<div class="card empty">Dữ liệu mẫu không có phiên live. Kết nối Worker để xem số thật.</div>' : tikLiveVidHtml() + tikSessionsHtml()); return; }
   if (TIK.view === 'log') { el.innerHTML = h + tikLogHtml(); return; }
   if (TIK.view === 'be') { el.innerHTML = h + tikMarginHtml(rows); return; }
-  if (TIK.view === 'prod') { el.innerHTML = h + tikTable(rows.filter(r => r.kind === 'PRODUCT'), 'Chiến dịch sản phẩm', 'PRODUCT', ptot) + tikPotentialHtml(); return; }
+  if (TIK.view === 'prod') { el.innerHTML = h + tikTable(rows.filter(r => r.kind === 'PRODUCT'), 'Chiến dịch sản phẩm', 'PRODUCT', ptot) + tikTestHtml() + tikPotentialHtml(); return; }
   h += tikStallHtml() + kpis + tikTodayHtml();
   const perAcc = (TIK.data || []).filter(x => tikAccs().some(a => a.id === x.acc.id));
   if (perAcc.length > 1) h += `<div class="card" style="margin-top:10px;padding:8px 12px">${perAcc.map(x => { const t = tikTot(x.cur); return `<div class="bbrow"><div class="sm b">${esc(x.acc.name)}${x.err ? ' <span class="bad xs">· ' + (x.stale ? 'số cũ, ' : '') + esc(x.err) + '</span>' : ''}</div><div class="sm num" style="text-align:right">${vnd(t.cost)} · ${nf.format(t.orders)} đơn · ROI <b>${t.cost ? roiF(t.roi) : '—'}</b></div></div>`; }).join('')}</div>`;
@@ -5627,7 +5678,7 @@ applyNav();
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
   if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikprod],[data-tikvid],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikprod],[data-tikvid],[data-tikset],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -5637,6 +5688,7 @@ document.addEventListener('click', ev => {
   if (ds.accopen !== undefined) { openAccPicker(); return; }
   if (ds.tikshop) { closeSheet(); tikShop(ds.tikshop); return; }
   if (ds.tikview) { TIK.view = ds.tikview; TIK.more = false; renderTik(); return; }
+  if (ds.tikset !== undefined) { const [kk, ro, bu] = ds.tikset.split('|'); openTikCampaign(kk); if (ro && $('tikRoi')) $('tikRoi').value = ro; if (bu && $('tikBud')) $('tikBud').value = dotFmt(bu); return; }
   if (ds.tikvid !== undefined) { tikVidAsk(ds.tikvid); return; }
   if (ds.tikprod !== undefined) { openTikProducts(ds.tikprod); return; }
   if (ds.tikrange !== undefined) { TIK.range = ds.tikrange; LS.set('ao_tik_range', TIK.range); TIK.more = false; TIK.data = TIK.demo ? null : TIK.data; fetchTik(); return; }
@@ -5715,6 +5767,8 @@ document.addEventListener('click', ev => {
     case 'tikMore': TIK.more = true; renderTik(); break;
     case 'tikYes': { const f = window._tikPending; window._tikPending = null; if (f) f(); break; }
     case 'tikSave': tikSave(); break;
+    case 'tikNew': tikNewCamp(); break;
+    case 'tikNewGo': tikNewGo(); break;
     case 'tikToggleSheet': { const E = window._tikEdit; const r = E && tikFind(E.key); if (r) tikConfirm((r.on ? 'Tắt' : 'Bật') + ' chiến dịch <b>' + esc(r.name) + '</b>?', () => tikSetStatus(E.key, !r.on)); break; }
     case 'datePicker': openDatePicker(); break;
     case 'copyReport': openReport(); break;
@@ -5840,6 +5894,7 @@ function openLook() {
     <div class="acts" style="margin-top:12px"><button class="btn p grow" data-act="closeSheet">Xong</button></div>`);
 }
 applyLayout(); applyTheme();
+document.addEventListener('change', e => { const id = e.target && e.target.dataset && e.target.dataset.tiksel; if (id) { (TIK_SEL[TIK.shop] = TIK_SEL[TIK.shop] || {})[id] = e.target.checked; tikSelBtn(); } });
 document.addEventListener('change', e => { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-tikfilter')) { TIK.filter = e.target.value; renderTik(); } });
 $('amLimitSel').addEventListener('change', e => { amLimit = parseInt(e.target.value) || 50; LS.set('ao_limit', amLimit); renderAmTable(); });
 $('amCmp').checked = amCompare;
