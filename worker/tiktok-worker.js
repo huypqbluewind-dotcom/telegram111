@@ -209,18 +209,20 @@ async function campaigns(env, sh, start, end) {
 }
 
 // ---------- Nhật ký thay đổi: so cấu hình lần này với lần trước, bắt được cả thay đổi làm ngoài app ----------
+const getLog = async (env, sh) => ((await getRow(env, 'log:' + sh.adv)).v || []).filter(x => !((x.f === 'budget' || x.f === 'roi') && (!x.a || !x.b)));   // bỏ các dòng ghi nhầm do TikTok trả số 0
 async function trackChanges(env, sh, list) {
   const key = 'snap:' + sh.adv, old = (await getRow(env, key)).v, now = {}, log = [];
   list.forEach(c => {
-    now[c.id] = [c.on ? 1 : 0, c.budget, c.roiT]; const o = old && old[c.id]; if (!o) return;
-    [['on', 0], ['budget', 1], ['roi', 2]].forEach(([f, i]) => { if (o[i] !== now[c.id][i]) log.push({ t: Date.now(), id: c.id, name: c.name, f, a: o[i], b: now[c.id][i] }); });
+    const o = old && old[c.id];
+    now[c.id] = [c.on ? 1 : 0, c.budget || (o && o[1]) || 0, c.roiT || (o && o[2]) || 0]; if (!o) return;   // TikTok đôi lúc trả ngân sách, ROI bằng 0 trong ít phút: giữ số cũ
+    [['on', 0], ['budget', 1], ['roi', 2]].forEach(([f, i]) => { if (o[i] !== now[c.id][i] && (f === 'on' || o[i])) log.push({ t: Date.now(), id: c.id, name: c.name, f, a: o[i], b: now[c.id][i] }); });
   });
   if (log.length) await put(env, 'log:' + sh.adv, log.concat((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 200));
   if (JSON.stringify(old) !== JSON.stringify(now)) await put(env, key, now);
 }
 /** Trung bình ngày trong 3 ngày đủ trước và tối đa 3 ngày đủ sau ngày thay đổi. Ngày thay đổi không tính. */
 async function changes(env, sh) {
-  const log = ((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 40), today = vnNow().day; if (!log.length) return [];
+  const log = (await getLog(env, sh)).slice(0, 40), today = vnNow().day; if (!log.length) return [];
   const days = {};
   if (log.some(x => x.f !== 'on' && x.f !== 'new')) for (const kind of ['LIVE', 'PRODUCT']) rowsOf(await report(env, sh.adv, sh.store, addDay(today, -29), today, ['campaign_id', 'stat_time_day'], ['cost', 'orders', 'gross_revenue'], { gmv_max_promotion_types: [kind], campaign_ids: [...new Set(log.map(x => x.id))] }, { page_size: 1000 }))
     .forEach(x => { days[x.dimensions.campaign_id + '|' + String(x.dimensions.stat_time_day).slice(0, 10)] = x.metrics; });
@@ -318,7 +320,7 @@ function judge(t) {
 }
 async function tests(env, sh) {
   const today = vnNow().day, cs = (await campaigns(env, sh, today, today)).filter(c => c.kind === 'PRODUCT' && c.on).slice(0, 6); if (!cs.length) return [];
-  const T = (await getRow(env, 'tests:' + sh.adv)).v || {}, log = (await getRow(env, 'log:' + sh.adv)).v || [], from = addDay(today, -13), day = t => new Date(t + VN).toISOString().slice(0, 10), D = {};
+  const T = (await getRow(env, 'tests:' + sh.adv)).v || {}, log = await getLog(env, sh), from = addDay(today, -13), day = t => new Date(t + VN).toISOString().slice(0, 10), D = {};
   rowsOf(await report(env, sh.adv, sh.store, from, today, ['campaign_id', 'stat_time_day'], ['cost', 'orders', 'gross_revenue'], { gmv_max_promotion_types: ['PRODUCT'], campaign_ids: cs.map(c => c.id) }, { page_size: 1000 })).forEach(x => (D[x.dimensions.campaign_id] = D[x.dimensions.campaign_id] || []).push({ d: String(x.dimensions.stat_time_day).slice(0, 10), c: num(x.metrics.cost), o: num(x.metrics.orders), v: num(x.metrics.gross_revenue) }));
   let shop = 0; if (cs.some(c => !(T[c.id] || {}).aov)) { let o = 0, v = 0; rowsOf(await report(env, sh.adv, sh.store, from, today, ['campaign_id'], ['orders', 'gross_revenue'], { gmv_max_promotion_types: ['LIVE'] })).forEach(x => { o += num(x.metrics.orders); v += num(x.metrics.gross_revenue); }); shop = o ? v / o : 0; }
   return cs.map(c => {
