@@ -16,6 +16,8 @@
 //   GET  /sessions?advertiser_id=&store_id=&start=&end=&campaign_ids=a,b   từng phiên live (tối đa 5 chiến dịch)
 //   GET  /products?advertiser_id=&store_id=&start=&end=&campaign_id=       từng sản phẩm trong một chiến dịch sản phẩm
 //   GET  /watch?advertiser_id=&store_id=                hôm nay theo giờ + phiên live + phát hiện dừng tiêu sớm
+//   GET  /creatives?advertiser_id=&store_id=&start=&end=&campaign_id=      từng sản phẩm và từng video trong chiến dịch sản phẩm
+//   GET  /changes?advertiser_id=&store_id=              nhật ký đổi ngân sách, ROI, bật/tắt và kết quả trước/sau
 //   POST /status  {advertiser_id, campaign_id, status: "ENABLE"|"DISABLE"}
 //   POST /update  {advertiser_id, campaign_id, budget?, roas_bid?}
 //   Đồng bộ (dữ liệu được mã hoá sẵn trong app, Worker không đọc được):
@@ -34,6 +36,7 @@ const CAMPAIGN_METRICS = [
 ];
 const PRODUCT_CAMPAIGN_METRICS = CAMPAIGN_METRICS.filter(m => !m.includes('live'));   // chiến dịch sản phẩm không có số liệu phiên live
 const ROOM_METRICS = ['live_name', 'live_status', 'live_launched_time', 'live_duration', 'cost', 'orders', 'gross_revenue', 'live_views', '10_second_live_views', 'live_follows'];
+const CREATIVE_METRICS = ['title', 'tt_account_name', 'creative_delivery_status', 'cost', 'orders', 'gross_revenue', 'product_impressions', 'product_clicks', 'ad_video_view_rate_6s'];
 const DAILY_METRICS = ['cost', 'net_cost', 'orders', 'cost_per_order', 'gross_revenue', 'roi'];
 
 function cors(env) {
@@ -155,7 +158,9 @@ async function sync(req, env, p) {
 }
 
 // ---------- Telegram: báo khi buổi sáng tiêu mà không ra đơn, bấm nút để tắt, đến giờ tự bật lại ----------
-const RULE = { on: true, adv: '7565089197942472720', store: '7495989448521320840', campaign: '1881542884741137', name: 'camp Huy', spend: 50000, before: 720, back: 810 };   // before, back: phút trong ngày (12h, 13h30)
+const RULE = { on: true, adv: '7565089197942472720', store: '7495989448521320840', campaign: '1881542884741137', name: 'camp Huy', spend: 50000, before: 720, back: 810,   // before, back: phút trong ngày (12h, 13h30)
+  cap: 100000, report: true, live: true, quiet: 45 };   // cap: tiền tối đa cho buổi sáng (0 = không giới hạn), quiet: số phút live chưa có đơn thì báo
+const SHOPS = [{ adv: '7565089197942472720', store: '7495989448521320840', name: 'Gomie' }, { adv: '7284109572678270978', store: '7495303750484724550', name: 'Seleen' }];
 const hm = m => Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0');
 const vnd = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '.') + 'đ';
 const vnNow = () => { const t = new Date(Date.now() + VN).toISOString(); return { day: t.slice(0, 10), min: +t.slice(11, 13) * 60 + +t.slice(14, 16) }; };
@@ -169,7 +174,7 @@ async function campaignToday(env, u, day) {
   const j = await report(env, u.adv, u.store, day, day, ['campaign_id'], CAMPAIGN_METRICS, { gmv_max_promotion_types: ['LIVE'], campaign_ids: [u.campaign] });
   if (j.code !== 0) throw new Error(j.message || 'TikTok báo lỗi ' + j.code);
   const m = (((j.data || {}).list || []).find(x => String(x.dimensions.campaign_id) === u.campaign) || {}).metrics;
-  return m ? { on: m.operation_status === 'ENABLE', cost: num(m.cost), orders: num(m.orders) } : null;
+  return m ? { on: m.operation_status === 'ENABLE', cost: num(m.cost), orders: num(m.orders), rev: num(m.gross_revenue) } : null;
 }
 /** Bật lại chiến dịch do bot tắt. Thành công thì mới xoá dấu, lỗi thì lần sau thử tiếp. */
 async function turnOn(env, chat, off, why) {
@@ -178,19 +183,116 @@ async function turnOn(env, chat, off, why) {
   if (!off.warned) { await put(env, 'tg:off', Object.assign({}, off, { warned: true })); await tg(env, 'sendMessage', { chat_id: chat, text: '❗ Chưa bật lại được ' + off.name + ': ' + (j.message || 'lỗi ' + j.code) + '. Bot sẽ thử lại sau 10 phút, bạn nên kiểm tra trên TikTok Ads.' }); }
   return false;
 }
+const ask = (env, chat, u, n, text) => tg(env, 'sendMessage', { chat_id: chat, text, reply_markup: { inline_keyboard: [[{ text: 'Tắt, ' + hm(u.back) + ' bật lại', callback_data: 'off:' + n.day }], [{ text: 'Để chạy tiếp', callback_data: 'keep:' + n.day }]] } });
+const kd = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace('.', ',') + 'tr' : Math.round(n / 1000) + 'k';
+const x1 = n => n.toFixed(1).replace('.', ',');
+const addDay = (d, k) => new Date(Date.parse(d + 'T00:00:00Z') + k * 864e5).toISOString().slice(0, 10);
+const rowsOf = j => { if (j.code !== 0) throw new Error(j.message || 'TikTok báo lỗi ' + j.code); return (j.data || {}).list || []; };
+async function campaigns(env, sh, start, end) {
+  const L = [];
+  for (const kind of ['LIVE', 'PRODUCT']) rowsOf(await report(env, sh.adv, sh.store, start, end, ['campaign_id'], kind === 'LIVE' ? CAMPAIGN_METRICS : PRODUCT_CAMPAIGN_METRICS, { gmv_max_promotion_types: [kind] })).forEach(x => {
+    const m = x.metrics; L.push({ id: String(x.dimensions.campaign_id), kind, name: m.campaign_name || '', on: m.operation_status === 'ENABLE', cost: num(m.cost), orders: num(m.orders), rev: num(m.gross_revenue), budget: num(m.target_roi_budget), roiT: num(m.roas_bid) });
+  });
+  return L;
+}
+
+// ---------- Nhật ký thay đổi: so cấu hình lần này với lần trước, bắt được cả thay đổi làm ngoài app ----------
+async function trackChanges(env, sh, list) {
+  const key = 'snap:' + sh.adv, old = (await getRow(env, key)).v, now = {}, log = [];
+  list.forEach(c => {
+    now[c.id] = [c.on ? 1 : 0, c.budget, c.roiT]; const o = old && old[c.id]; if (!o) return;
+    [['on', 0], ['budget', 1], ['roi', 2]].forEach(([f, i]) => { if (o[i] !== now[c.id][i]) log.push({ t: Date.now(), id: c.id, name: c.name, f, a: o[i], b: now[c.id][i] }); });
+  });
+  if (log.length) await put(env, 'log:' + sh.adv, log.concat((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 200));
+  if (JSON.stringify(old) !== JSON.stringify(now)) await put(env, key, now);
+}
+/** Trung bình ngày trong 3 ngày đủ trước và tối đa 3 ngày đủ sau ngày thay đổi. Ngày thay đổi không tính. */
+async function changes(env, sh) {
+  const log = ((await getRow(env, 'log:' + sh.adv)).v || []).slice(0, 40), today = vnNow().day; if (!log.length) return [];
+  const days = {};
+  if (log.some(x => x.f !== 'on')) for (const kind of ['LIVE', 'PRODUCT']) rowsOf(await report(env, sh.adv, sh.store, addDay(today, -29), today, ['campaign_id', 'stat_time_day'], ['cost', 'orders', 'gross_revenue'], { gmv_max_promotion_types: [kind], campaign_ids: [...new Set(log.map(x => x.id))] }, { page_size: 1000 }))
+    .forEach(x => { days[x.dimensions.campaign_id + '|' + String(x.dimensions.stat_time_day).slice(0, 10)] = x.metrics; });
+  const avg = (id, L) => { const g = L.map(d => days[id + '|' + d]).filter(Boolean); if (!g.length) return null; const z = f => g.reduce((q, m) => q + num(m[f]), 0); const c = z('cost'), v = z('gross_revenue'); return { n: g.length, cost: c / g.length, orders: z('orders') / g.length, rev: v / g.length, roi: c ? v / c : 0 }; };
+  return log.map(x => {
+    if (x.f === 'on') return x;
+    const d = new Date(x.t + VN).toISOString().slice(0, 10), before = [3, 2, 1].map(k => addDay(d, -k)), after = [1, 2, 3].map(k => addDay(d, k)).filter(y => y < today);
+    const mix = log.some(y => y !== x && y.id === x.id && y.f !== 'on' && y.f !== x.f && Math.abs(y.t - x.t) < 3 * 864e5) || log.some(y => y !== x && y.id === x.id && y.f === x.f && Math.abs(y.t - x.t) < 3 * 864e5);
+    return Object.assign({}, x, { before: avg(x.id, before), after: after.length ? avg(x.id, after) : null, mix });
+  });
+}
+
+// ---------- Báo cáo 8h sáng ----------
+function advice(c) {
+  const roi = c.cost ? c.rev / c.cost : 0, n = '“' + (c.name.length > 40 ? c.name.slice(0, 38) + '…' : c.name) + '”';
+  if (!c.on) return null;
+  if (!c.cost) return [2, `${n} đang bật nhưng hôm qua không tiêu. Kiểm tra lịch live, trạng thái và ngân sách tài khoản.`];
+  if (c.cost >= 100000 && !c.orders) return [5, `${n} tiêu ${kd(c.cost)} mà chưa có đơn. Xem lại sản phẩm ghim, giá và video.`];
+  if (c.cost >= 100000 && c.roiT && roi < c.roiT * 0.8) return [4, `${n} ROI ${x1(roi)}, dưới mục tiêu ${x1(c.roiT)}. Chưa nên tăng ngân sách.`];
+  if (c.budget && c.cost >= c.budget * 0.8 && c.roiT && roi >= c.roiT * 1.3) return [3, `${n} ROI ${x1(roi)}, đã dùng ${Math.round(c.cost / c.budget * 100)}% ngân sách. Có thể thử tăng 20%, rồi xem doanh thu có tăng theo không vì ROI này gồm cả đơn tự nhiên.`];
+  if (c.budget && c.cost < c.budget * 0.5 && c.roiT && roi >= c.roiT) return [1, `${n} mới dùng ${Math.round(c.cost / c.budget * 100)}% ngân sách dù ROI đạt. Kiểm tra ngân sách tài khoản.`];
+  return null;
+}
+async function morning(env, chat, n) {
+  const y = addDay(n.day, -1), out2 = ['☀️ Báo cáo hôm qua ' + y.slice(8) + '/' + y.slice(5, 7)], todo = [];
+  for (const sh of SHOPS) {
+    const day = rowsOf(await report(env, sh.adv, sh.store, addDay(y, -7), y, ['advertiser_id', 'stat_time_day'], DAILY_METRICS, { gmv_max_promotion_types: ['LIVE', 'PRODUCT'] })).map(x => ({ d: String(x.dimensions.stat_time_day).slice(0, 10), c: num(x.metrics.cost), o: num(x.metrics.orders), v: num(x.metrics.gross_revenue) }));
+    const t = day.find(x => x.d === y) || { c: 0, o: 0, v: 0 }, p = day.filter(x => x.d < y), av = p.reduce((q, x) => q + x.v, 0) / (p.length || 1), df = av ? Math.round((t.v / av - 1) * 100) : 0;
+    out2.push('', sh.name.toUpperCase(), `Chi ${vnd(t.c)} · ${t.o} đơn · thu ${vnd(t.v)}`, `ROI ${t.c ? x1(t.v / t.c) : '—'}${av ? ` · doanh thu ${df >= 0 ? 'cao hơn' : 'thấp hơn'} TB 7 ngày ${Math.abs(df)}%` : ''}`);
+    (await campaigns(env, sh, y, y)).forEach(c => { const a = advice(c); if (a) todo.push([a[0], sh.name + ': ' + a[1]]); });
+  }
+  todo.sort((a, b) => b[0] - a[0]);
+  out2.push('', todo.length ? 'VIỆC NÊN LÀM HÔM NAY' : '✅ Không có việc gấp.'); todo.slice(0, 3).forEach((x, i) => out2.push((i + 1) + '. ' + x[1]));
+  return (await tg(env, 'sendMessage', { chat_id: chat, text: out2.join('\n') })).ok;
+}
+
+// ---------- Theo dõi live đang chạy ----------
+async function watchLive(env, chat, u, sh, list, n) {
+  const key = 'live:' + sh.adv, old = (await getRow(env, key)).v || {}, was = JSON.stringify(old), now = {}, t = Date.now();
+  for (const c of list.filter(x => x.kind === 'LIVE' && x.on).slice(0, 3)) for (const x of await sessions(env, sh.adv, sh.store, addDay(n.day, -1), n.day, c.id)) {
+    if (!x.live) continue;
+    const start = Date.parse(x.at + 'Z') - VN, o = old[x.id] || { last: Math.max(start, t - 15 * 60e3), orders: x.orders, seen: [], told: 0, drop: false };
+    if (x.orders > o.orders) { o.last = t; o.told = 0; } o.orders = x.orders;
+    o.seen = o.seen.concat([[t, x.views, x.v10, x.cost]]).slice(-9); now[x.id] = o;
+    const ref = o.seen.find(q => t - q[0] <= 35 * 60e3), first = o.seen[0], spent = ref && x.cost > ref[3];
+    // Chỉ báo khi quảng cáo đang tiêu: lúc quảng cáo nghỉ thì TikTok không trả đủ đơn nên không kết luận được
+    const mins = Math.round((t - o.last) / 60e3);
+    if (spent && mins >= u.quiet && !o.told) {
+      const m = await tg(env, 'sendMessage', { chat_id: chat, text: `🔴 ${sh.name} đang live, khoảng ${mins} phút chưa có đơn mới.\nPhiên này: chi ${vnd(x.cost)}, ${x.orders} đơn, ${x.views} lượt xem.\n\nThử đổi sản phẩm ghim, nói lại giá và ưu đãi. Số TikTok có thể về trễ.` });
+      if (m.ok) o.told = t;
+    }
+    if (!o.drop && ref && first[1] >= 0 && ref !== o.seen[o.seen.length - 1]) {
+      const dv = x.views - ref[1], d10 = x.v10 - ref[2], base = ref[1] ? ref[2] / ref[1] : 0, cur = dv ? d10 / dv : 0;
+      if (dv >= 100 && ref[1] >= 100 && base > 0 && cur < base * 0.6) {
+        const m = await tg(env, 'sendMessage', { chat_id: chat, text: `📉 ${sh.name} đang live, người xem rời đi nhanh hơn.\nỞ lại 10 giây: ${Math.round(cur * 100)}% trong 30 phút qua, trước đó ${Math.round(base * 100)}%.\n\nThử đưa sản phẩm đẹp sát camera và nói ưu đãi ngay câu đầu.` });
+        if (m.ok) o.drop = true;
+      }
+    }
+  }
+  if (was !== JSON.stringify(now)) await put(env, key, now);
+}
+
 async function tick(env) {
-  if (!env.TELEGRAM_TOKEN || !env.TIKTOK_TOKEN || !env.DB) return;
-  const chat = (await getRow(env, 'tg:chat')).v; if (!chat) return;
-  const n = vnNow(), off = (await getRow(env, 'tg:off')).v;
-  if (off && (n.day > off.day || n.min >= off.back)) { await turnOn(env, chat, off, ' theo lịch ' + hm(off.back)); return; }
-  const u = await getRule(env);
-  if (!u.on || off || n.min < 360 || n.min >= u.before) return;
-  if ((await getRow(env, 'tg:asked')).v === n.day) return;   // mỗi ngày chỉ hỏi một lần
-  const c = await campaignToday(env, u, n.day);
-  if (!c || !c.on || c.cost < u.spend || c.orders > 0) return;
-  const m = await tg(env, 'sendMessage', { chat_id: chat, text: `⚠️ ${u.name} đã tiêu ${vnd(c.cost)} mà chưa có đơn.\n\nSố TikTok có thể về trễ, bạn xem live có đơn mới không trước khi tắt.`,
-    reply_markup: { inline_keyboard: [[{ text: 'Tắt, ' + hm(u.back) + ' bật lại', callback_data: 'off:' + n.day }], [{ text: 'Để chạy tiếp', callback_data: 'keep:' + n.day }]] } });
-  if (m.ok) await put(env, 'tg:asked', n.day);
+  if (!env.TIKTOK_TOKEN || !env.DB) return;
+  const n = vnNow(), chat = env.TELEGRAM_TOKEN ? (await getRow(env, 'tg:chat')).v : null, u = await getRule(env);
+  const safe = async (what, f) => { try { await f(); } catch (e) { console.log(what + ': ' + e.message); } };   // một phần lỗi thì các phần khác vẫn chạy
+  if (chat) await safe('quy tắc sáng', async () => {
+    const off = (await getRow(env, 'tg:off')).v;
+    if (off) { if (n.day > off.day || n.min >= off.back) await turnOn(env, chat, off, ' theo lịch ' + hm(off.back)); return; }
+    if (!u.on || n.min < 360 || n.min >= u.before) return;
+    const a1 = (await getRow(env, 'tg:asked')).v === n.day, a2 = !u.cap || (await getRow(env, 'tg:capped')).v === n.day; if (a1 && a2) return;
+    const c = await campaignToday(env, u, n.day); if (!c || !c.on) return;
+    if (!a1 && c.cost >= u.spend && !c.orders) {
+      if ((await ask(env, chat, u, n, `⚠️ ${u.name} đã tiêu ${vnd(c.cost)} mà chưa có đơn.\n\nSố TikTok có thể về trễ, bạn xem live có đơn mới không trước khi tắt.`)).ok) await put(env, 'tg:asked', n.day);
+    } else if (!a2 && c.cost >= u.cap) {
+      if ((await ask(env, chat, u, n, `💰 ${u.name} đã dùng hết phần tiền buổi sáng: ${vnd(c.cost)} / ${vnd(u.cap)}.\nSáng nay: ${c.orders} đơn, ROI ${x1(c.rev / c.cost)}.\n\nTắt để dành tiền cho buổi chiều?`)).ok) await put(env, 'tg:capped', n.day);
+    }
+  });
+  if (chat && u.report && n.min >= 480 && n.min < 660 && (await getRow(env, 'tg:report')).v !== n.day) await safe('báo cáo sáng', async () => { if (await morning(env, chat, n)) await put(env, 'tg:report', n.day); });
+  for (const sh of SHOPS) await safe(sh.name, async () => {
+    const list = await campaigns(env, sh, n.day, n.day);
+    await trackChanges(env, sh, list);
+    if (chat && u.live) await watchLive(env, chat, u, sh, list, n);
+  });
 }
 async function onTelegram(env, x) {
   const msg = x.message, cb = x.callback_query;
@@ -199,7 +301,7 @@ async function onTelegram(env, x) {
     if (pair && pair.code === code && Date.now() < pair.until) {
       await put(env, 'tg:pair', null); await put(env, 'tg:chat', msg.chat.id);
       const u = await getRule(env);
-      await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ Đã nối với Ads Optimizer.\n\nTrước ${hm(u.before)}, nếu ${u.name} tiêu từ ${vnd(u.spend)} mà chưa có đơn, bot sẽ hỏi bạn có muốn tắt không.` });
+      await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `✅ Đã nối với Ads Optimizer.\n\nTrước ${hm(u.before)}, nếu ${u.name} tiêu từ ${vnd(u.spend)} mà chưa có đơn, bot sẽ hỏi bạn có muốn tắt không.${u.report ? '\nMỗi sáng 8h bot gửi báo cáo hôm qua.' : ''}` });
     }
     return;
   }
@@ -208,7 +310,7 @@ async function onTelegram(env, x) {
   if (!chat || String(cb.from.id) !== String(chat)) { await say('Bạn không có quyền dùng nút này', true); return; }
   const [act, day] = String(cb.data || '').split(':'), n = vnNow(), u = await getRule(env);
   const edit = (text, kb) => cb.message ? tg(env, 'editMessageText', { chat_id: chat, message_id: cb.message.message_id, text, reply_markup: { inline_keyboard: kb || [] } }) : null;
-  if (act === 'keep') { await edit('👌 ' + u.name + ' chạy tiếp. Hôm nay bot không hỏi lại nữa.'); await say(''); return; }
+  if (act === 'keep') { await edit('👌 ' + u.name + ' chạy tiếp.'); await say(''); return; }
   if (act === 'off') {
     if (day !== n.day || n.min >= u.back) { await edit('Nút này đã hết hạn, ' + u.name + ' không thay đổi.'); await say('Nút đã hết hạn'); return; }
     if ((await getRow(env, 'tg:off')).v) { await say('Đã tắt rồi'); return; }
@@ -232,8 +334,10 @@ async function telegram(req, env, p, origin) {
   if (p === '/tg/rule') {
     const u = await getRule(env), int = (v, a, z) => Number.isInteger(v) && v >= a && v <= z;
     if (typeof b.on !== 'boolean' || !int(b.spend, 1000, 100000000) || !int(b.before, 420, 1380) || !int(b.back, 420, 1410) || b.back < b.before) return out(env, { code: 400, message: 'Giờ bật lại phải sau giờ kết thúc kiểm tra, số tiền từ 1.000đ' }, 400);
-    await put(env, 'tg:rule', { on: b.on, spend: b.spend, before: b.before, back: b.back });
-    return out(env, { code: 0, rule: Object.assign(u, { on: b.on, spend: b.spend, before: b.before, back: b.back }) });
+    const v = { on: b.on, spend: b.spend, before: b.before, back: b.back, cap: b.cap === undefined ? u.cap : b.cap, report: b.report === undefined ? u.report : b.report, live: b.live === undefined ? u.live : b.live, quiet: b.quiet === undefined ? u.quiet : b.quiet };
+    if (!int(v.cap, 0, 100000000) || !int(v.quiet, 20, 240) || typeof v.report !== 'boolean' || typeof v.live !== 'boolean') return out(env, { code: 400, message: 'Số phút chưa có đơn phải từ 20 đến 240' }, 400);
+    await put(env, 'tg:rule', v);
+    return out(env, { code: 0, rule: Object.assign(u, v) });
   }
   if (p === '/tg/setup') {
     if (!env.TELEGRAM_TOKEN) return out(env, { code: 400, message: 'Worker chưa có TELEGRAM_TOKEN' }, 400);
@@ -290,6 +394,21 @@ export default {
         if (p === '/products') return out(env, await report(env, adv, store, start, end, ['item_group_id'], ['product_name', 'product_status', 'cost', 'orders', 'gross_revenue', 'roi'], { campaign_ids: [ids[0]] }));
         const all = []; for (const id of ids) all.push(await sessions(env, adv, store, start, end, id));
         return out(env, { code: 0, data: { list: all.flat() } });
+      }
+      if (p === '/changes') {
+        const sh = SHOPS.find(x => x.adv === q.get('advertiser_id')); if (!sh) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+        return out(env, { code: 0, data: { since: ((await getRow(env, 'snap:' + sh.adv)).v ? 1 : 0), list: await changes(env, sh) } });
+      }
+      if (p === '/creatives') {
+        const adv = q.get('advertiser_id'), store = q.get('store_id'), start = q.get('start'), end = q.get('end'), id = q.get('campaign_id');
+        if (!isId(adv) || !isId(store) || !isDate(start) || !isDate(end) || !isId(id)) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
+        const products = rowsOf(await report(env, adv, store, start, end, ['item_group_id'], ['product_name', 'cost', 'orders', 'gross_revenue'], { campaign_ids: [id] })).map(x => ({ id: String(x.dimensions.item_group_id), name: x.metrics.product_name || '', cost: num(x.metrics.cost), orders: num(x.metrics.orders), rev: num(x.metrics.gross_revenue) })).sort((a, b) => b.cost - a.cost);
+        const by = {}; let cut = Math.max(0, products.length - 15);
+        for (const g of products.slice(0, 15)) rowsOf(await report(env, adv, store, start, end, ['item_id'], CREATIVE_METRICS, { campaign_ids: [id], item_group_ids: [g.id] })).forEach(x => {
+          const m = x.metrics, k = String(x.dimensions.item_id), card = k === '-1', v = by[k] = by[k] || { id: k, title: card ? 'Ảnh và thẻ sản phẩm' : m.title || '', acc: card ? '' : m.tt_account_name || '', card, st: [], cost: 0, orders: 0, rev: 0, imp: 0, clk: 0, w6: 0 };
+          const i = num(m.product_impressions); v.st.push(m.creative_delivery_status); v.cost += num(m.cost); v.orders += num(m.orders); v.rev += num(m.gross_revenue); v.imp += i; v.clk += num(m.product_clicks); v.w6 += num(m.ad_video_view_rate_6s) * i;
+        });
+        return out(env, { code: 0, data: { products, cut, videos: Object.values(by).map(v => Object.assign(v, { st: [...new Set(v.st)], w6: v.imp ? v.w6 / v.imp : 0 })).sort((a, b) => b.cost - a.cost || b.rev - a.rev).slice(0, 200) } });
       }
       if (p === '/watch') {
         const adv = q.get('advertiser_id'), store = q.get('store_id');
