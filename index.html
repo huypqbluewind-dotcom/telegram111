@@ -5077,7 +5077,19 @@ function tikDates(r) {
   if (r === 'yesterday') return { cur: [vnDay(1), vnDay(1)], prev: [vnDay(2), vnDay(2)] };
   const n = parseInt(r) || 7; return { cur: [vnDay(n - 1), vnDay(0)], prev: [vnDay(2 * n - 1), vnDay(n)] };
 }
+// TikTok giới hạn số yêu cầu mỗi giây: chỉ gọi 2 yêu cầu cùng lúc, bị báo quá nhiều thì chờ rồi gọi lại
+const tikQ = { n: 0, wait: [] }, tikBusy = e => /too many requests/i.test(e.message);
 async function tikCall(method, path, params) {
+  if (method !== 'GET') return tikSend(method, path, params);
+  if (tikQ.n >= 2) await new Promise(ok => tikQ.wait.push(ok)); else tikQ.n++;
+  try {
+    for (let i = 0; ; i++) {
+      try { return await tikSend(method, path, params); }
+      catch (e) { if (!tikBusy(e)) throw e; if (i >= 4) throw Object.assign(new Error('TikTok đang quá tải, bấm làm mới sau ít phút'), { code: e.code }); await sleep([1000, 2000, 4000, 6000][i] + Math.random() * 500); }
+    }
+  } finally { const next = tikQ.wait.shift(); if (next) next(); else tikQ.n--; }
+}
+async function tikSend(method, path, params) {
   const c = tikCfg(); if (!c.url) throw new Error('Chưa nhập địa chỉ Worker trong Cài đặt');
   const headers = c.key ? { 'x-app-key': c.key } : {};
   let url = c.url + path, init = { method, headers };
@@ -5104,30 +5116,31 @@ async function fetchTik() {
   if (TIK.demo) { TIK.data = tikDemoData(); TIK.at = Date.now(); TIK.err = ''; setTikStatus(); renderTik(); return; }
   if (!tikCfg().url) { setTikStatus(); renderTik(); return; }
   TIK.loading = true; TIK.err = ''; setTikStatus(); renderTik();
-  const R = tikDates();
+  const R = tikDates(), span = R.cur.join(), old = TIK.span === span ? TIK.data || [] : [], range = TIK.range;
   const res = await Promise.all(TIK_ACCOUNTS.map(async a => {
     const base = { advertiser_id: a.id, store_id: a.store };
     try {
       const rep = (R2, type) => tikCall('GET', '/report', Object.assign({ start: R2[0], end: R2[1], type }, base));
       const list = (j, kind) => ((j && j.data || {}).list || []).map(x => Object.assign(tikNorm(x), { kind }));
-      const no = () => null;
+      const miss = [], no = what => () => { miss.push(what); return null; };
       const [cur, curP, prev, prevP, daily, watch] = await Promise.all([
-        rep(R.cur, 'LIVE'), rep(R.cur, 'PRODUCT').catch(no),
-        TIK.cmp ? rep(R.prev, 'LIVE').catch(no) : null, TIK.cmp ? rep(R.prev, 'PRODUCT').catch(no) : null,
-        tikCall('GET', '/daily', Object.assign({ start: vnDay(13), end: vnDay(0) }, base)).catch(no),
-        tikCall('GET', '/watch', base).catch(no)
+        rep(R.cur, 'LIVE'), rep(R.cur, 'PRODUCT').catch(no('chiến dịch sản phẩm')),
+        TIK.cmp ? rep(R.prev, 'LIVE').catch(no('kỳ trước')) : null, TIK.cmp ? rep(R.prev, 'PRODUCT').catch(() => null) : null,
+        tikCall('GET', '/daily', Object.assign({ start: vnDay(13), end: vnDay(0) }, base)).catch(no('số theo ngày')),
+        tikCall('GET', '/watch', base).catch(no('cảnh báo hôm nay'))
       ]);
       // Worker bản cũ không biết type nên trả lại chiến dịch LIVE: bỏ qua để không đếm hai lần
       const isP = j => j && j.kind === 'PRODUCT', live = list(cur, 'LIVE');
       const ids = live.filter(c => c.cost > 0 || c.on).sort((x, y) => y.cost - x.cost).slice(0, 5).map(c => c.id);
       const ses = cur.kind && ids.length ? await tikCall('GET', '/sessions', Object.assign({ start: R.cur[0], end: R.cur[1], campaign_ids: ids.join(',') }, base)).catch(e => ({ err: e.message })) : null;
-      return { acc: a, old: !cur.kind, cur: live.concat(isP(curP) ? list(curP, 'PRODUCT') : []), prev: prev ? list(prev, 'LIVE').concat(isP(prevP) ? list(prevP, 'PRODUCT') : []) : null,
+      return { acc: a, miss: cur.kind ? miss : [], old: !cur.kind, cur: live.concat(isP(curP) ? list(curP, 'PRODUCT') : []), prev: prev ? list(prev, 'LIVE').concat(isP(prevP) ? list(prevP, 'PRODUCT') : []) : null,
         daily: daily ? tikDaily((daily.data || {}).list || []) : [], watch: watch ? watch.data : null, ses: ses && ses.data ? ses.data.list : null, sesErr: ses && ses.err || '' };
-    } catch (e) { return { acc: a, err: e.message, cur: [], prev: null, daily: [] }; }
+    } catch (e) { const o = old.find(x => x.acc.id === a.id && x.cur.length); return o ? Object.assign({}, o, { err: e.message, stale: true }) : { acc: a, err: e.message, cur: [], prev: null, daily: [] }; }
   }));
-  TIK.data = res; TIK.at = Date.now();
+  TIK.data = res; TIK.span = span; TIK.at = Date.now();
   const errs = res.filter(x => x.err); TIK.err = errs.length === res.length ? errs[0].err : (errs.length ? errs.map(x => x.acc.name + ': ' + x.err).join(' · ') : '');
   TIK.loading = false; setTikStatus(); renderTik();
+  if (TIK.range !== range) fetchTik();   // đổi kỳ trong lúc đang tải
 }
 function tikTot(list) {
   const t = { cost: 0, net: 0, orders: 0, rev: 0, views: 0, follows: 0 };
@@ -5296,12 +5309,13 @@ function renderTik() {
   const nP = rows.filter(r => r.kind === 'PRODUCT' && (r.on || r.cost > 0)).length;
   h += `<div class="amtabs tkv">${[['all', 'Tổng quan'], ['live', 'Phiên live'], ['prod', 'Sản phẩm' + (nP ? ' <span class="cnt">' + nP + '</span>' : '')], ['be', 'Lãi lỗ']].map(([v, l]) => `<button data-tikview="${v}" class="${TIK.view === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if ((TIK.data || []).some(x => x.old)) h += '<div class="banner warn" style="margin-bottom:10px"><b>Cần cập nhật Cloudflare Worker.</b> Worker đang dùng là bản cũ nên chưa có phiên live, chiến dịch sản phẩm và cảnh báo dừng tiêu. Dán lại nội dung file worker/tiktok-worker.js là được.</div>';
+  (TIK.data || []).filter(x => x.miss && x.miss.length && tikAccs().some(a => a.id === x.acc.id)).forEach(x => { h += `<div class="banner warn" style="margin-bottom:10px">${esc(x.acc.name)}: chưa tải được ${esc(x.miss.join(', '))}. Bấm làm mới để thử lại.</div>`; });
   if (TIK.view === 'live') { el.innerHTML = h + (TIK.demo ? '<div class="card empty">Dữ liệu mẫu không có phiên live. Kết nối Worker để xem số thật.</div>' : tikSessionsHtml()); return; }
   if (TIK.view === 'be') { el.innerHTML = h + tikMarginHtml(rows); return; }
   if (TIK.view === 'prod') { el.innerHTML = h + tikTable(rows.filter(r => r.kind === 'PRODUCT'), 'Chiến dịch sản phẩm', 'PRODUCT', ptot); return; }
   h += tikStallHtml() + kpis + tikTodayHtml();
   const perAcc = (TIK.data || []).filter(x => tikAccs().some(a => a.id === x.acc.id));
-  if (perAcc.length > 1) h += `<div class="card" style="margin-top:10px;padding:8px 12px">${perAcc.map(x => { const t = tikTot(x.cur); return `<div class="bbrow"><div class="sm b">${esc(x.acc.name)}${x.err ? ' <span class="bad xs">· ' + esc(x.err) + '</span>' : ''}</div><div class="sm num" style="text-align:right">${vnd(t.cost)} · ${nf.format(t.orders)} đơn · ROI <b>${t.cost ? roiF(t.roi) : '—'}</b></div></div>`; }).join('')}</div>`;
+  if (perAcc.length > 1) h += `<div class="card" style="margin-top:10px;padding:8px 12px">${perAcc.map(x => { const t = tikTot(x.cur); return `<div class="bbrow"><div class="sm b">${esc(x.acc.name)}${x.err ? ' <span class="bad xs">· ' + (x.stale ? 'số cũ, ' : '') + esc(x.err) + '</span>' : ''}</div><div class="sm num" style="text-align:right">${vnd(t.cost)} · ${nf.format(t.orders)} đơn · ROI <b>${t.cost ? roiF(t.roi) : '—'}</b></div></div>`; }).join('')}</div>`;
   const sg = tikSuggest(rows);
   if (sg.length) h += `<div class="h2" style="margin-top:14px">💡 Gợi ý tối ưu</div>` + sg.map(s => `<div class="tks ${s.type}" style="margin-bottom:8px"><div class="b sm clamp2">${esc(s.title)}</div><div class="xs" style="margin-top:4px;line-height:1.5">${esc(s.text)}</div>${s.key ? `<div class="acts" style="margin-top:8px"><button class="btn xs" data-tikopen="${esc(s.key)}">Xem & chỉnh</button></div>` : ''}</div>`).join('');
   // theo ngày
@@ -5956,6 +5970,7 @@ window.AO_WIDGET = AO_WIDGET;
 AO_WIDGET.later();
 
 syncStart();
+if (!WIDGET_RUN && currentProject === 'TIK') setTimeout(renderAll, 0);   // mở app ngay ở mục TikTok thì tải luôn
 if (WIDGET_RUN) AO_WIDGET.run(WIDGET_RUN.split(',').filter(p => META_PROJ.includes(p)));
 else {
   // Khởi động auto-refresh từ setting đã lưu (mặc định 5 phút nếu chưa cài)

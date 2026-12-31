@@ -47,7 +47,15 @@ function cors(env) {
 function out(env, body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, cors(env)) });
 }
-async function tiktok(env, path, { method = 'GET', query, body } = {}) {
+/** Lệnh đọc bị TikTok báo quá nhiều yêu cầu thì chờ rồi gọi lại. Lệnh thay đổi thì không tự gọi lại. */
+async function tiktok(env, path, o = {}) {
+  for (let i = 0; ; i++) {
+    const j = await tiktokOnce(env, path, o);
+    if (i >= 3 || (o.method || 'GET') !== 'GET' || !/too many requests/i.test(j.message || '')) return j;
+    await new Promise(ok => setTimeout(ok, 700 * 2 ** i + Math.random() * 400));
+  }
+}
+async function tiktokOnce(env, path, { method = 'GET', query, body } = {}) {
   let url = API + path;
   if (query) {
     const q = new URLSearchParams();
@@ -280,7 +288,7 @@ export default {
         const ids = (q.get('campaign_ids') || q.get('campaign_id') || '').split(',').filter(isId).slice(0, 5);
         if (!isId(adv) || !isId(store) || !isDate(start) || !isDate(end) || !ids.length) return out(env, { code: 400, message: 'Tham số không hợp lệ' }, 400);
         if (p === '/products') return out(env, await report(env, adv, store, start, end, ['item_group_id'], ['product_name', 'product_status', 'cost', 'orders', 'gross_revenue', 'roi'], { campaign_ids: [ids[0]] }));
-        const all = await Promise.all(ids.map(id => sessions(env, adv, store, start, end, id)));
+        const all = []; for (const id of ids) all.push(await sessions(env, adv, store, start, end, id));
         return out(env, { code: 0, data: { list: all.flat() } });
       }
       if (p === '/watch') {
@@ -290,7 +298,8 @@ export default {
         const j = await report(env, adv, store, day, day, ['campaign_id'], CAMPAIGN_METRICS, { gmv_max_promotion_types: ['LIVE'] });
         if (j.code !== 0) return out(env, j);
         const on = ((j.data || {}).list || []).filter(x => x.metrics.operation_status === 'ENABLE').slice(0, 5);
-        const list = await Promise.all(on.map(async x => {
+        const list = [];   // lần lượt từng chiến dịch để không vượt giới hạn của TikTok
+        for (const x of on) {
           const m = x.metrics, id = String(x.dimensions.campaign_id);
           const c = { id, name: m.campaign_name || id, cost: num(m.cost), orders: num(m.orders), rev: num(m.gross_revenue), budget: num(m.target_roi_budget), roiT: num(m.roas_bid) };
           const [h, rooms] = await Promise.all([
@@ -300,8 +309,8 @@ export default {
           if (h.code !== 0) throw new Error(h.message || 'TikTok báo lỗi ' + h.code);
           const hours = Array.from({ length: 24 }, () => ({ cost: 0, orders: 0 }));
           ((h.data || {}).list || []).forEach(y => { const i = +String(y.dimensions.stat_time_hour || '').slice(11, 13); if (hours[i]) hours[i] = { cost: num(y.metrics.cost), orders: num(y.metrics.orders) }; });
-          return Object.assign(c, { hours, rooms, stall: findStall(c, hours, rooms, nowMin) });
-        }));
+          list.push(Object.assign(c, { hours, rooms, stall: findStall(c, hours, rooms, nowMin) }));
+        }
         return out(env, { code: 0, data: { day, now: nowMin, list } });
       }
       if (req.method === 'POST' && !env.APP_KEY) return out(env, { code: 403, message: 'Worker chưa đặt APP_KEY nên chỉ đọc được, chưa đổi được chiến dịch' }, 403);
