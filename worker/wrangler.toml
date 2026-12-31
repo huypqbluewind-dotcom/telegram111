@@ -1,6 +1,19 @@
+# Cloudflare tự lấy file này mỗi khi nhánh main có bản mới (Workers > ads-tiktok-bridge > Settings > Builds).
+# APP_KEY, TIKTOK_TOKEN, TELEGRAM_TOKEN là Secret đặt trong Cloudflare, KHÔNG ghi vào đây.
 name = "ads-tiktok-bridge"
 main = "tiktok-worker.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-12-31"
+workers_dev = true
+keep_vars = true
 
 [triggers]
 crons = ["*/10 * * * *"]
+
+# Kho dữ liệu cho đồng bộ, bot Telegram và nhật ký. Thiếu mục này thì các phần đó ngừng chạy.
+[[d1_databases]]
+binding = "DB"
+database_name = "ads-optimizer"
+database_id = "bc0a2011-e278-4a4b-a324-98c1215da139"
+
+[observability]
+enabled = true
