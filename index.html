@@ -5457,8 +5457,9 @@ async function tikNewGo() {
   const name = $('tnName').value.trim(), roi = parseFloat($('tnRoi').value.replace(',', '.')) || 0, bud = parseInt($('tnBud').value.replace(/\D/g, '')) || 0, be = tikBe(N.acc), sig = [name, roi, bud].join('|');
   if (!name || !(roi >= 1 && roi <= 100) || bud < 50000) { $('tnMsg').innerHTML = '<span class="bad">Cần có tên, ROI từ 1 đến 100 và ngân sách từ 50.000đ.</span>'; N.step = 0; return; }
   if (N.step !== sig) {
+    const sum = bud + (TIK.data || []).filter(x => x.acc.id === N.acc).flatMap(x => x.cur).filter(c => c.on).reduce((q, c) => q + (c.budget || 0), 0);
     N.step = sig; B.textContent = 'Tạo và chạy ngay';
-    $('tnMsg').innerHTML = `<div class="banner warn"><b>Camp sẽ chạy và tiêu tiền ngay khi tạo.</b><br>${N.ids.length} sản phẩm · ROI ${roiF(roi)} · tối đa khoảng ${vnd(bud)}/ngày.${N.aov ? ` Mức dừng: tiêu ${vnd(3 * N.aov / roi)} mà chưa có đơn.` : ''}${be && roi < be ? '<br><span class="bad">ROI này thấp hơn hòa vốn ' + roiF(be) + ', có thể lỗ.</span>' : ''}<br>Camp mới dùng chung giới hạn ngân sách tài khoản với camp live.</div>`; return;
+    $('tnMsg').innerHTML = `<div class="banner warn"><b>Camp sẽ chạy và tiêu tiền ngay khi tạo.</b><br>${N.ids.length} sản phẩm · ROI ${roiF(roi)} · tối đa khoảng ${vnd(bud)}/ngày.${N.aov ? ` Mức dừng: tiêu ${vnd(3 * N.aov / roi)} mà chưa có đơn.` : ''}${be && roi < be ? '<br><span class="bad">ROI này thấp hơn hòa vốn ' + roiF(be) + ', có thể lỗ.</span>' : ''}<br>Tổng ngân sách các camp đang bật sẽ là ${vnd(sum)}/ngày.</div>`; return;
   }
   N.busy = true; B.disabled = true; B.textContent = 'Đang tạo…';
   try {
