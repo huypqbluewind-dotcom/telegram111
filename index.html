@@ -381,6 +381,11 @@ html:has(body.phone){background:#050a14}
 .tcg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:11px;color:var(--muted-foreground)} .tcg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;box-sizing:border-box}
 .tcs{padding:10px 0;border-top:1px solid var(--border);line-height:1.5} .tcs:first-child{border-top:0} .tcs1{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}
 .tcb{height:5px;border-radius:3px;background:var(--secondary);margin:5px 0} .tcb i{display:block;height:5px;border-radius:3px;background:#10b981}
+.ibr{display:block;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--border);background:none;color:inherit} .ibr:first-child{border-top:0}
+.ibr1{display:flex;justify-content:space-between;gap:10px;font-size:14px} .ibr2{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px} .ibr3{display:flex;gap:10px;margin-top:3px;min-width:0} .ibr3 b{flex:none} .ibr3 span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ibc{margin-top:12px;display:flex;flex-direction:column;gap:6px} .ibd{align-self:center;font-size:11px;color:var(--muted-foreground);margin:6px 0 2px}
+.ibm{max-width:82%;align-self:flex-start} .ibm>div{background:var(--secondary);border-radius:14px;padding:8px 12px;font-size:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere} .ibm>span{font-size:10.5px;color:var(--muted-foreground);margin:2px 6px 0;display:block}
+.ibm.me{align-self:flex-end} .ibm.me>div{background:var(--blue-strong);color:#fff} .ibm.me>span{text-align:right}
 .tks{border-radius:12px;border:1px solid var(--border);border-left-width:4px;background:var(--card);padding:10px 12px}
 .tks.kill{border-left-color:var(--kill)}.tks.cut{border-left-color:var(--cut)}.tks.scale{border-left-color:var(--scale)}.tks.watch{border-left-color:var(--watch)}
 </style>
@@ -473,6 +478,7 @@ html[data-theme=light] .text-slate-600{color:#475569}
     <div id="accNote"></div>
     <div id="adNote"></div>
     <div id="healthCard"></div>
+    <div id="ibBox"></div>
     <div id="anomalyBox"></div>
     <div id="budgetHistoryBox"></div>
     <div id="planBox"></div>
@@ -3212,6 +3218,7 @@ function kpiList(p, m, avg, tg) {
 }
 
 function renderTodo() {
+  ibDraw();
   if (D) ensureAds(false);
   { const n = $('accNote'); if (n) {
     const L = demoMode ? [] : Object.values(accInfo).filter(x => (currentProject === 'ALL' || x.project === currentProject) && x.status !== 101 && x.status !== 202);
@@ -4820,7 +4827,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFi
 // ---------- TIN NHẮN PAGE GOMIE: chỉ đọc, che thông tin khách ngay trên máy rồi xuất file ----------
 const IB_PAGE = '100319988228366', IB_MAX = 300;
 const IB_NEED = { pages_show_list: 'thấy danh sách page', pages_messaging: 'đọc tin nhắn', pages_read_engagement: 'đọc nội dung page', pages_manage_metadata: 'mở hộp thư page' };
-const IB = { busy: false, msg: '', bad: false, days: 30, list: null, page: '', cut: false };
+const IB = { busy: false, msg: '', bad: false, days: 30, list: null, page: '', cut: false, f: 'all', show: 15 };
 /** Gọi Meta bằng token của page. url: đường dẫn kèm tham số, hoặc link trang kế tiếp. */
 async function ibGet(path, params, token) {
   const u = /^https:/.test(path) ? path : GRAPH + path + '?' + new URLSearchParams(Object.assign({}, params, { access_token: token }));
@@ -4846,16 +4853,16 @@ function ibRead(c, i) {
   const ms = ((c.messages || {}).data || []).slice().sort((a, b) => Date.parse(a.created_time) - Date.parse(b.created_time)).map(m => {
     const mine = String((m.from || {}).id) === IB_PAGE, k0 = ibMask(m.message, cus.name), at = (m.attachments || {}).data || [];
     const t = k0.t || (at.length ? at.map(x => /image/.test(x.mime_type || '') ? '[ảnh]' : /video/.test(x.mime_type || '') ? '[video]' : /audio/.test(x.mime_type || '') ? '[ghi âm]' : '[file]').join(' ') : '[nhãn dán hoặc nút bấm]');
-    return { mine, at: Date.parse(m.created_time), t, phone: !mine && k0.phone, addr: !mine && k0.addr };
+    return { mine, at: Date.parse(m.created_time), t, raw: m.message || t, phone: !mine && k0.phone, addr: !mine && k0.addr };
   });
   // Thời gian trả lời: từ tin đầu của khách tới tin kế tiếp của shop
   const q = ms.findIndex(m => !m.mine), a = q >= 0 ? ms.slice(q).find(m => m.mine) : null, more = (c.message_count || 0) > ms.length;
-  return { n: i + 1, psid: cus.id, at: Date.parse(c.updated_time), ms, more, total: c.message_count || ms.length, phone: ms.some(m => m.phone), addr: ms.some(m => m.addr),
+  return { n: i + 1, name: cus.name || 'Khách ' + (i + 1), psid: cus.id, at: Date.parse(c.updated_time), ms, more, total: c.message_count || ms.length, phone: ms.some(m => m.phone), addr: ms.some(m => m.addr),
     wait: !more && a ? Math.round((a.at - ms[q].at) / 60000) : null, open: ms.length ? !ms[ms.length - 1].mine : false, ad: '' };
 }
 async function ibLoad() {
   if (IB.busy) return;
-  IB.busy = true; IB.list = null; IB.cut = false; ibSay('Đang kiểm tra quyền của token…');
+  IB.busy = true; IB.list = null; IB.cut = false; IB.show = 15; ibSay('Đang kiểm tra quyền của token…');
   try {
     const per = await ibGet('me/permissions', {}, getToken()), ok = new Set((per.data || []).filter(x => x.status === 'granted').map(x => x.permission)), miss = Object.keys(IB_NEED).filter(x => !ok.has(x));
     if (miss.length) throw new Error('Token đang lưu trong app còn thiếu quyền: ' + miss.map(x => x + ' (' + IB_NEED[x] + ')').join(', ') + '. Quyền gắn với từng token, nên phải tạo token mới có tick các quyền này rồi dán vào app.');
@@ -4905,22 +4912,46 @@ function ibSum() {
   const row = (a, b) => `<div class="bbrow"><div class="sm">${a}</div><div class="sm b num" style="text-align:right">${b}</div></div>`, A = Object.entries(G).sort((a, b) => b[1].n - a[1].n);
   return `<div style="margin-top:10px">${row('Cuộc chat trong ' + IB.days + ' ngày', nf.format(n) + (IB.cut ? '+' : ''))}${row('Khách để lại số điện thoại', ph + ' (' + Math.round(ph / n * 100) + '%)')}${row('Tin cuối là của khách, chưa ai trả lời', op)}${md != null ? row('Trả lời khách lần đầu (trung vị)', md < 1 ? 'dưới 1 phút' : tikDur(md)) : ''}</div>
     ${A.length ? `<div class="b sm" style="margin-top:12px">Theo quảng cáo nguồn</div>${A.slice(0, 8).map(([a, g]) => row(`<span class="clamp2">${esc(a)}</span>`, g.n + ' chat · ' + g.p + ' SĐT')).join('')}` : '<p class="hint" style="margin:8px 0 0">Meta chưa cho biết chat nào đến từ quảng cáo nào.</p>'}
-    <div class="acts" style="margin-top:12px"><button class="btn p" data-act="ibSave">Xuất file để gửi Claude</button></div>
-    <p class="hint" style="margin:8px 0 0">App đã che số điện thoại, email, địa chỉ và tên khách, nhưng có thể sót. Xem lướt file trước khi gửi.</p>`;
+    <div class="b sm" style="margin-top:14px">Đọc tin nhắn</div>
+    <div class="seg" style="margin-top:8px">${Object.entries(IB_F).map(([x, f]) => `<button data-ibf="${x}" class="${IB.f === x ? 'on' : ''}" aria-pressed="${IB.f === x}">${f[0]} ${L.filter(f[1]).length}</button>`).join('')}</div>
+    <div style="margin-top:4px">${ibRows()}</div>
+    <div class="acts" style="margin-top:12px"><button class="btn" data-act="ibSave">Xuất file để gửi Claude</button></div>
+    <p class="hint" style="margin:8px 0 0">Trong app hiện đủ tên và số khách, chỉ giữ tạm, tắt app là hết. File xuất ra đã che tên, số, email, địa chỉ, nhưng có thể sót: xem lướt trước khi gửi.</p>`;
+}
+const IB_F = { all: ['Tất cả', () => true], phone: ['Có SĐT', c => c.phone], open: ['Chưa trả lời', c => c.open] };
+const ibWhen = t => { const d = new Date(t + 7 * 3600e3).toISOString(), a = d.slice(0, 10); return a === vnDay(0) ? d.slice(11, 16) : a === vnDay(1) ? 'Hôm qua' : ddmm(a); };
+function ibRows() {
+  const A = IB.list.filter(IB_F[IB.f][1]), V = A.slice(0, IB.show);
+  if (!A.length) return '<div class="empty">Không có cuộc chat nào.</div>';
+  return V.map(c => { const m = c.ms[c.ms.length - 1];
+    return `<button type="button" class="ibr" data-ibc="${c.n}"><span class="ibr1"><b>${esc(c.name)}</b><span class="xs muted">${ibWhen(m.at)}</span></span><span class="ibr2 sm muted">${m.mine ? 'Shop: ' : ''}${esc(m.raw)}</span>${c.phone || c.open || c.ad ? `<span class="xs ibr3">${c.open ? '<b class="warn">Chưa trả lời</b>' : ''}${c.phone ? '<b class="good">Có SĐT</b>' : ''}${c.ad ? `<span class="muted">${esc(c.ad)}</span>` : ''}</span>` : ''}</button>`; }).join('')
+    + (A.length > V.length ? `<button class="btn" data-act="ibMore" style="width:100%;margin-top:8px">Xem thêm ${A.length - V.length} cuộc chat</button>` : '');
+}
+/** Xem một cuộc chat. Chỉ đọc; muốn trả lời thì mở Business Suite. */
+function ibOpen(n) {
+  const c = (IB.list || []).find(x => x.n === n); if (!c) return;
+  let day = '';
+  const H = c.ms.map(m => { const d = new Date(m.at + 7 * 3600e3).toISOString(), k2 = d.slice(0, 10), sep = k2 !== day ? `<div class="ibd">${k2 === vnDay(0) ? 'Hôm nay' : ddmm(k2)}</div>` : ''; day = k2;
+    return sep + `<div class="ibm ${m.mine ? 'me' : ''}"><div>${esc(m.raw)}</div><span>${d.slice(11, 16)}</span></div>`; }).join('');
+  openSheet(`<div class="row" style="justify-content:space-between;gap:10px"><div style="min-width:0"><div class="b" style="font-size:17px">${esc(c.name)}</div><div class="xs muted">${c.ad ? esc(c.ad) : 'Không rõ quảng cáo nguồn'}</div></div><button class="btn xs" data-act="closeSheet">Đóng</button></div>
+    ${c.more ? `<p class="hint" style="margin:10px 0 0">Meta chỉ cho tải ${c.ms.length} tin gần nhất trong ${c.total} tin.</p>` : ''}
+    <div class="ibc">${H}</div>
+    <a class="btn" style="display:block;text-align:center;margin-top:12px" href="https://business.facebook.com/latest/inbox/all?asset_id=${IB_PAGE}" target="_blank" rel="noopener">Mở Business Suite để trả lời</a>`);
+  const s = $('sheet'); if (s) s.scrollTop = s.scrollHeight;
 }
 function ibHtml() {
   return `<div class="h2">💬 Tin nhắn page Gomie</div><div class="card" id="ibCard">
-    <p class="hint" style="margin:0">Tải các cuộc chat Messenger để xem khách hỏi gì, vì sao chưa chốt. Chỉ đọc, không trả lời khách.</p>
+    <p class="hint" style="margin:0">Tải các cuộc chat Messenger để đọc tham khảo: khách hỏi gì, vì sao chưa chốt. Chỉ đọc, khách không thấy gì.</p>
     <div class="seg" style="margin-top:10px">${[7, 30, 90].map(d => `<button data-ibdays="${d}" class="${IB.days === d ? 'on' : ''}" aria-pressed="${IB.days === d}">${d} ngày</button>`).join('')}</div>
     <div class="acts" style="margin-top:10px"><button class="btn ${IB.list && IB.list.length ? '' : 'p'}" data-act="ibLoad" ${IB.busy ? 'disabled' : ''}>${IB.busy ? 'Đang tải…' : IB.list ? 'Tải lại' : 'Tải tin nhắn'}</button></div>
     <div id="ibMsg" class="hint ${IB.bad ? 'bad' : ''}" aria-live="polite">${esc(IB.msg)}</div>${IB.list && IB.list.length ? ibSum() : ''}</div>`;
 }
-function ibDraw() { const c = $('ibCard'); if (!c) return; const w = document.createElement('div'); w.innerHTML = ibHtml(); c.replaceWith(w.querySelector('#ibCard')); }
+function ibDraw() { const c = $('ibBox'); if (c) c.innerHTML = currentProject === 'GM' ? ibHtml() : ''; }
 function ibSay(m, bad) { IB.msg = m; IB.bad = !!bad; ibDraw(); }
 
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.5.3', WEB_DATE = '01/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.5.4', WEB_DATE = '01/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -5120,7 +5151,6 @@ function renderSettings() {
       ${window.AdsApp ? `<div class="b sm" style="margin-top:14px">Dự án trên widget</div><p class="hint">Chạm tên dự án trên widget thì chỉ chuyển trong các dự án được tick ở đây.</p>${META_PROJ.map(p => `<label class="row" style="gap:10px;padding:8px 0;border-top:1px solid var(--border);cursor:pointer"><input type="checkbox" class="chk" data-widproj="${p}" ${widgetProjects().includes(p) ? 'checked' : ''} style="width:18px;height:18px"><span class="sm b">${PROJ_NAME[p]}</span></label>`).join('')}` : ''}
     </div>
 
-    ${ibHtml()}
     ${bkHtml()}
 
     <div class="h2">🎯 Mục tiêu theo dự án</div>
@@ -5847,7 +5877,7 @@ applyNav();
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
   if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikses],[data-ibdays],[data-tikprod],[data-tikvid],[data-tikset],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikses],[data-ibdays],[data-ibc],[data-ibf],[data-tikprod],[data-tikvid],[data-tikset],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -5856,6 +5886,8 @@ document.addEventListener('click', ev => {
   if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
   if (ds.accopen !== undefined) { openAccPicker(); return; }
   if (ds.tikshop) { closeSheet(); tikShop(ds.tikshop); return; }
+  if (ds.ibc) { ibOpen(+ds.ibc); return; }
+  if (ds.ibf) { IB.f = ds.ibf; IB.show = 15; ibDraw(); return; }
   if (ds.ibdays) { if (!IB.busy) { IB.days = +ds.ibdays; IB.list = null; ibSay(''); } return; }
   if (ds.tikses) { TIK.sesSort = ds.tikses; LS.set('ao_tik_ses', ds.tikses); TIK.more = false; renderTik(); return; }
   if (ds.tikview) { window._tikCalOpen = false; TIK.view = ds.tikview; TIK.more = false; renderTik(); return; }
@@ -5972,6 +6004,7 @@ document.addEventListener('click', ev => {
     case 'toggleAutoRefresh': toggleAutoRefresh(); break;
     case 'ibLoad': ibLoad(); break;
     case 'ibSave': ibSave(); break;
+    case 'ibMore': IB.show += 30; ibDraw(); break;
     case 'checkTok': {
       const out = $('tokApp'); out.textContent = 'Đang kiểm tra…';
       const saved = LS.raw('meta_access_token');
