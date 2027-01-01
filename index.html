@@ -4817,9 +4817,110 @@ async function bkLoad(skip) {
 }
 document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFile' && e.target.files[0]) bkRead(e.target.files[0]); });
 
+// ---------- TIN NHẮN PAGE GOMIE: chỉ đọc, che thông tin khách ngay trên máy rồi xuất file ----------
+const IB_PAGE = '100319988228366', IB_MAX = 300;
+const IB_NEED = { pages_show_list: 'thấy danh sách page', pages_messaging: 'đọc tin nhắn', pages_read_engagement: 'đọc nội dung page', pages_manage_metadata: 'mở hộp thư page' };
+const IB = { busy: false, msg: '', bad: false, days: 30, list: null, page: '', cut: false };
+/** Gọi Meta bằng token của page. url: đường dẫn kèm tham số, hoặc link trang kế tiếp. */
+async function ibGet(path, params, token) {
+  const u = /^https:/.test(path) ? path : GRAPH + path + '?' + new URLSearchParams(Object.assign({}, params, { access_token: token }));
+  const c = new AbortController(), tm = setTimeout(() => c.abort(), 30000); let r, j;
+  try { r = await fetch(u, { signal: c.signal }); j = await r.json(); } catch (e) { throw new Error('Không kết nối được Meta, kiểm tra mạng rồi thử lại.'); } finally { clearTimeout(tm); }
+  if (j.error) { const e = new Error(j.error.error_user_msg || j.error.message || 'Meta báo lỗi'); e.code = j.error.code; throw e; }
+  return j;
+}
+/** Che số điện thoại, email, địa chỉ và tên khách. Trả về { t, phone, addr }. */
+function ibMask(text, name) {
+  let t = String(text || ''), phone = false, addr = false;
+  t = t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]');
+  t = t.replace(/(?<![\d.,])(?:\+?84|0)(?:[\s.\-()]{0,2}\d){9,10}(?![\d]|[.\s]\d)/g, () => { phone = true; return '[SĐT]'; }).replace(/\d(?:[\s.\-]?\d){8,}/g, m => /[.]\d{3}(?:[.]|$)/.test(m) && !/\d{4}/.test(m) ? m : '[dãy số]');
+  const K = t.toLowerCase().match(/(số nhà|ngõ|ngách|hẻm|đường|phố|thôn|xóm|ấp|tổ dân phố|phường|quận|huyện|thị xã|thị trấn|tỉnh|thành phố|tp\.?|chung cư|toà|tòa|khu đô thị|kđt)(?=[\s.,:\d]|$)/g) || [];
+  if (new Set(K).size >= 2 && (/\d/.test(t) || phone || t.includes(','))) { addr = true; t = (phone ? '[SĐT] ' : '') + '[địa chỉ]'; }
+  const n = String(name || '').trim().split(/\s+/).filter(x => x.length > 1), re = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (n.length > 1) t = t.replace(new RegExp(re(n.join(' ')), 'gi'), '[tên]');
+  if (n.length) t = t.replace(new RegExp('(^|[\\s,.])(anh|chị|chi|bạn|em|cô|chú|bác|a|c|e)\\s+(' + [...new Set([n[0], n[n.length - 1]])].map(re).join('|') + ')(?=[\\s,.!?]|$)', 'gi'), '$1$2 [tên]');
+  return { t, phone, addr };
+}
+function ibRead(c, i) {
+  const ps = ((c.participants || {}).data || []), cus = ps.find(x => String(x.id) !== IB_PAGE) || {};
+  const ms = ((c.messages || {}).data || []).slice().sort((a, b) => Date.parse(a.created_time) - Date.parse(b.created_time)).map(m => {
+    const mine = String((m.from || {}).id) === IB_PAGE, k0 = ibMask(m.message, cus.name), at = (m.attachments || {}).data || [];
+    const t = k0.t || (at.length ? at.map(x => /image/.test(x.mime_type || '') ? '[ảnh]' : /video/.test(x.mime_type || '') ? '[video]' : /audio/.test(x.mime_type || '') ? '[ghi âm]' : '[file]').join(' ') : '[nhãn dán hoặc nút bấm]');
+    return { mine, at: Date.parse(m.created_time), t, phone: !mine && k0.phone, addr: !mine && k0.addr };
+  });
+  // Thời gian trả lời: từ tin đầu của khách tới tin kế tiếp của shop
+  const q = ms.findIndex(m => !m.mine), a = q >= 0 ? ms.slice(q).find(m => m.mine) : null, more = (c.message_count || 0) > ms.length;
+  return { n: i + 1, psid: cus.id, at: Date.parse(c.updated_time), ms, more, total: c.message_count || ms.length, phone: ms.some(m => m.phone), addr: ms.some(m => m.addr),
+    wait: !more && a ? Math.round((a.at - ms[q].at) / 60000) : null, open: ms.length ? !ms[ms.length - 1].mine : false, ad: '' };
+}
+async function ibLoad() {
+  if (IB.busy) return;
+  IB.busy = true; IB.list = null; IB.cut = false; ibSay('Đang kiểm tra quyền của token…');
+  try {
+    const per = await ibGet('me/permissions', {}, getToken()), ok = new Set((per.data || []).filter(x => x.status === 'granted').map(x => x.permission)), miss = Object.keys(IB_NEED).filter(x => !ok.has(x));
+    if (miss.length) throw new Error('Token đang lưu trong app còn thiếu quyền: ' + miss.map(x => x + ' (' + IB_NEED[x] + ')').join(', ') + '. Quyền gắn với từng token, nên phải tạo token mới có tick các quyền này rồi dán vào app.');
+    let pg; try { pg = await ibGet(IB_PAGE, { fields: 'name,access_token' }, getToken()); } catch (e) { throw new Error('Token có quyền nhưng không mở được page Gomie: ' + e.message + ' Lúc tạo token, nhớ chọn page Gomie trong danh sách page.'); }
+    if (!pg.access_token) throw new Error('Tài khoản tạo token chưa có quyền nhắn tin trên page Gomie. Vào cài đặt page, thêm quyền Tin nhắn cho tài khoản này.');
+    IB.page = pg.name || 'Gomie';
+    const since = Date.now() - IB.days * 864e5, raw = [];
+    let j = await ibGet(IB_PAGE + '/conversations', { platform: 'messenger', limit: 20, fields: 'id,updated_time,message_count,participants,messages.limit(20){message,from,created_time,attachments{mime_type}}' }, pg.access_token);
+    for (;;) {
+      const d = j.data || [], inr = d.filter(c => Date.parse(c.updated_time) >= since); raw.push(...inr); ibSay('Đang tải tin nhắn… ' + raw.length + ' cuộc chat');
+      const next = j.paging && j.paging.next; if (!next || !d.length || inr.length < d.length) break;
+      if (raw.length >= IB_MAX) { IB.cut = true; break; }
+      j = await ibGet(next);
+    }
+    const L = raw.slice(0, IB_MAX).map(ibRead).filter(c => c.ms.length);
+    await ibAds(L, pg.access_token);
+    L.forEach(c => { delete c.psid; }); IB.list = L;
+    IB.busy = false; ibSay(L.length ? '' : 'Không có cuộc chat nào trong ' + IB.days + ' ngày qua.');
+  } catch (e) { IB.busy = false; ibSay(e.message, true); }
+}
+/** Meta thường tự gắn nhãn ad_id cho khách đến từ quảng cáo tin nhắn. Không đọc được thì bỏ qua, không báo lỗi. */
+async function ibAds(L, token) {
+  const q = L.filter(c => c.psid), names = {}; let i = 0, fail = 0, done = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => {
+    while (i < q.length && fail < 3) { const c = q[i++];
+      try { const j = await ibGet(c.psid + '/custom_labels', { fields: 'page_label_name' }, token), l = (j.data || []).map(x => String(x.page_label_name || '')), m = l.map(x => /ad_id\D*(\d{6,})/i.exec(x)).filter(Boolean).pop(); c.ad = m ? m[1] : l.some(x => /messenger_ads/i.test(x)) ? '?' : ''; fail = 0; } catch (e) { fail++; }
+      if (++done % 10 === 0) ibSay('Đang tìm quảng cáo nguồn… ' + done + '/' + q.length); }
+  }));
+  for (const id of new Set(L.map(c => c.ad).filter(x => /^\d+$/.test(x)))) { try { names[id] = D && D.ads && D.ads[id] && D.ads[id].name || (await ibGet(id, { fields: 'name' }, getToken())).name; } catch (e) { names[id] = 'Quảng cáo ' + id; } }
+  L.forEach(c => { c.ad = c.ad === '?' ? 'Từ quảng cáo, không rõ bài' : c.ad ? names[c.ad] : ''; });
+}
+function ibCsv() {
+  const t = x => { const s = new Date(x + 7 * 3600e3).toISOString(); return s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) + ' ' + s.slice(11, 16); }, safe = v => /^[=+\-@]/.test(v) ? "'" + v : v;
+  const R = [['Khách', 'Quảng cáo nguồn', 'Có SĐT', 'Thời gian', 'Người gửi', 'Nội dung', 'Ghi chú']];
+  IB.list.forEach(c => c.ms.forEach((m, i) => R.push(['Khách ' + c.n, c.ad || 'Không rõ', c.phone ? 'Có' : 'Không', t(m.at), m.mine ? 'Shop' : 'Khách', safe(m.t), !i && c.more ? 'Chỉ lấy được ' + c.ms.length + ' tin cuối trong ' + c.total + ' tin' : ''])));
+  return '\ufeff' + R.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
+}
+function ibSave() {
+  if (!IB.list || !IB.list.length) return;
+  if (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) return ibSay('Trong Telegram không lưu được file. Mở app Android hoặc trình duyệt.', true);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ibCsv()], { type: 'text/csv;charset=utf-8' })); a.download = 'tin-nhan-gomie-' + vnDay(0) + '.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000); toast('✓ Đã xuất file, nằm trong thư mục Download', 'ok', 4000);
+}
+function ibSum() {
+  const L = IB.list, n = L.length, ph = L.filter(c => c.phone).length, w = L.map(c => c.wait).filter(x => x != null).sort((a, b) => a - b), md = w.length ? w[Math.floor(w.length / 2)] : null, op = L.filter(c => c.open).length, G = {};
+  L.forEach(c => { if (c.ad) { const g = G[c.ad] = G[c.ad] || { n: 0, p: 0 }; g.n++; if (c.phone) g.p++; } });
+  const row = (a, b) => `<div class="bbrow"><div class="sm">${a}</div><div class="sm b num" style="text-align:right">${b}</div></div>`, A = Object.entries(G).sort((a, b) => b[1].n - a[1].n);
+  return `<div style="margin-top:10px">${row('Cuộc chat trong ' + IB.days + ' ngày', nf.format(n) + (IB.cut ? '+' : ''))}${row('Khách để lại số điện thoại', ph + ' (' + Math.round(ph / n * 100) + '%)')}${row('Tin cuối là của khách, chưa ai trả lời', op)}${md != null ? row('Trả lời khách lần đầu (trung vị)', md < 1 ? 'dưới 1 phút' : tikDur(md)) : ''}</div>
+    ${A.length ? `<div class="b sm" style="margin-top:12px">Theo quảng cáo nguồn</div>${A.slice(0, 8).map(([a, g]) => row(`<span class="clamp2">${esc(a)}</span>`, g.n + ' chat · ' + g.p + ' SĐT')).join('')}` : '<p class="hint" style="margin:8px 0 0">Meta chưa cho biết chat nào đến từ quảng cáo nào.</p>'}
+    <div class="acts" style="margin-top:12px"><button class="btn p" data-act="ibSave">Xuất file để gửi Claude</button></div>
+    <p class="hint" style="margin:8px 0 0">App đã che số điện thoại, email, địa chỉ và tên khách, nhưng có thể sót. Xem lướt file trước khi gửi.</p>`;
+}
+function ibHtml() {
+  return `<div class="h2">💬 Tin nhắn page Gomie</div><div class="card" id="ibCard">
+    <p class="hint" style="margin:0">Tải các cuộc chat Messenger để xem khách hỏi gì, vì sao chưa chốt. Chỉ đọc, không trả lời khách.</p>
+    <div class="seg" style="margin-top:10px">${[7, 30, 90].map(d => `<button data-ibdays="${d}" class="${IB.days === d ? 'on' : ''}" aria-pressed="${IB.days === d}">${d} ngày</button>`).join('')}</div>
+    <div class="acts" style="margin-top:10px"><button class="btn ${IB.list && IB.list.length ? '' : 'p'}" data-act="ibLoad" ${IB.busy ? 'disabled' : ''}>${IB.busy ? 'Đang tải…' : IB.list ? 'Tải lại' : 'Tải tin nhắn'}</button></div>
+    <div id="ibMsg" class="hint ${IB.bad ? 'bad' : ''}" aria-live="polite">${esc(IB.msg)}</div>${IB.list && IB.list.length ? ibSum() : ''}</div>`;
+}
+function ibDraw() { const c = $('ibCard'); if (!c) return; const w = document.createElement('div'); w.innerHTML = ibHtml(); c.replaceWith(w.querySelector('#ibCard')); }
+function ibSay(m, bad) { IB.msg = m; IB.bad = !!bad; ibDraw(); }
+
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.5.2', WEB_DATE = '01/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.5.3', WEB_DATE = '01/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -5019,6 +5120,7 @@ function renderSettings() {
       ${window.AdsApp ? `<div class="b sm" style="margin-top:14px">Dự án trên widget</div><p class="hint">Chạm tên dự án trên widget thì chỉ chuyển trong các dự án được tick ở đây.</p>${META_PROJ.map(p => `<label class="row" style="gap:10px;padding:8px 0;border-top:1px solid var(--border);cursor:pointer"><input type="checkbox" class="chk" data-widproj="${p}" ${widgetProjects().includes(p) ? 'checked' : ''} style="width:18px;height:18px"><span class="sm b">${PROJ_NAME[p]}</span></label>`).join('')}` : ''}
     </div>
 
+    ${ibHtml()}
     ${bkHtml()}
 
     <div class="h2">🎯 Mục tiêu theo dự án</div>
@@ -5745,7 +5847,7 @@ applyNav();
 document.addEventListener('click', ev => {
   const lv = ev.target.closest('[data-logv],[data-logf]');
   if (lv) { if (lv.dataset.logv) { LOG_VIEW = lv.dataset.logv; LS.set('ao_log_view', LOG_VIEW); } if (lv.dataset.logf) LOG_FILTER = lv.dataset.logf; renderLog(); return; }
-  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikses],[data-tikprod],[data-tikvid],[data-tikset],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
+  const t = ev.target.closest('[data-dppre],[data-dpnav],[data-dpday],[data-cr],[data-crsort],[data-crgroup],[data-amall],[data-amsel],[data-amclr],[data-amtab],[data-amsort],[data-amtog],[data-amdrill],[data-act],[data-tab],[data-proj],[data-accsel],[data-dup],[data-dupon],[data-accopen],[data-accpick],[data-thm],[data-lay],[data-projvis],[data-widproj],[data-tikshop],[data-tikview],[data-tikses],[data-ibdays],[data-tikprod],[data-tikvid],[data-tikset],[data-tikrange],[data-tiksort],[data-tiktog],[data-tikopen],[data-tikcmp],[data-tikpick],[data-focus],[data-filter],[data-recsort],[data-run],[data-snooze],[data-unsnooze],[data-undo],[data-open],[data-win],[data-lvl],[data-sel],[data-qdpreset],[data-pacef],[data-mbud]');
   if (!t) { if (ev.target.id === 'ov') closeSheet(); return; }
   const ds = t.dataset;
   if ((ds.dppre || ds.dpnav || ds.dpday) && dpClick(t)) return;
@@ -5754,6 +5856,7 @@ document.addEventListener('click', ev => {
   if (ds.accsel !== undefined) { toggleAcc(ds.accsel); return; }
   if (ds.accopen !== undefined) { openAccPicker(); return; }
   if (ds.tikshop) { closeSheet(); tikShop(ds.tikshop); return; }
+  if (ds.ibdays) { if (!IB.busy) { IB.days = +ds.ibdays; IB.list = null; ibSay(''); } return; }
   if (ds.tikses) { TIK.sesSort = ds.tikses; LS.set('ao_tik_ses', ds.tikses); TIK.more = false; renderTik(); return; }
   if (ds.tikview) { window._tikCalOpen = false; TIK.view = ds.tikview; TIK.more = false; renderTik(); return; }
   if (ds.tikset !== undefined) { const [kk, ro, bu] = ds.tikset.split('|'); openTikCampaign(kk); if (ro && $('tikRoi')) $('tikRoi').value = ro; if (bu && $('tikBud')) $('tikBud').value = dotFmt(bu); return; }
@@ -5867,6 +5970,8 @@ document.addEventListener('click', ev => {
     case 'saveToken': { const v = ($('tokIn').value || '').trim(); if (v.length < 30) { toast('Token không hợp lệ', 'err'); return; } LS.setRaw('meta_access_token', v); demoMode = false; D = null; clearCache(); toast('✓ Đã lưu token, đang tải…', 'ok'); switchTab('todo'); fetchAll(); break; }
     case 'exportCSV': exportCSV(); break;
     case 'toggleAutoRefresh': toggleAutoRefresh(); break;
+    case 'ibLoad': ibLoad(); break;
+    case 'ibSave': ibSave(); break;
     case 'checkTok': {
       const out = $('tokApp'); out.textContent = 'Đang kiểm tra…';
       const saved = LS.raw('meta_access_token');
