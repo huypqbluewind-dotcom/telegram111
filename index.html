@@ -6659,7 +6659,7 @@ else {
   //  Chọn bài → 1 chiến dịch chung, mỗi tệp khách 1 nhóm → quảng cáo TẠM DỪNG dùng đúng bài gốc (giữ like, comment).
   //  Chiến dịch và nhóm tìm theo tên: có rồi thì dùng lại, không tạo trùng. Lỗi thì chỉ dọn phần vừa tạo.
   // =====================================================================
-  const GDEF = { act: 'act_1955352408780065', page: '100319988228366', camp: 'GOMIE_MESS', budget: 150000,
+  const GDEF = { act: 'act_1955352408780065', page: '100319988228366', ig: '17841429751588301', camp: 'GOMIE_MESS', budget: 150000,
     groups: [{ k: 'GIADINH', name: 'Gia đình / Tết' }, { k: 'QUATANG', name: 'Quà tặng / Nhà hàng' }] };
   const GREET = 'Gomie chào anh/chị! Mình đang tìm bát đĩa cho nhu cầu nào ạ?\n1. Bộ đồ ăn gia đình\n2. Nhà hàng, khách sạn\n3. Quà tặng in logo\n4. Xem mẫu và giá';
   const gcfg = () => Object.assign({}, GDEF, LS.get('ao_lenqc_gm', {}) || {}, { groups: GDEF.groups });
@@ -6746,16 +6746,16 @@ else {
     if (!GM.posts.some(p => p.id === id)) GM.posts.unshift({ id, message: (GM.used[id] || {}).message || 'Bài ' + m[2], pic: (GM.used[id] || {}).pic || '', url: 'https://www.facebook.com/' + id });
     GM.sel.add(id); render();
   }
-  // Các kiểu gắn nút "Gửi tin nhắn" vào bài có sẵn, thử lần lượt. Không bao giờ dùng bài không nút:
-  // nhóm tối ưu tin nhắn sẽ từ chối với lỗi "không tương thích với mục tiêu" (1487891)
+  // Hai cách có nút "Gửi tin nhắn", thử lần lượt:
+  // 1) gắn nút vào quảng cáo; 2) dùng nút có sẵn ngay trên bài gốc (bài đã thêm nút trong Ads Manager).
+  // Bài không có nút thì Meta từ chối ở bước tạo quảng cáo (1487891), nên cách 2 không thể lên nhầm bài thiếu nút.
   const gmBtns = () => [
-    { n: 'nút Messenger', v: { app_destination: 'MESSENGER' } },
-    { n: 'nút kèm link Messenger', v: { app_destination: 'MESSENGER', link: 'https://fb.com/messenger_doc/' } },
-    { n: 'nút kèm link m.me của page', v: { app_destination: 'MESSENGER', link: 'https://m.me/' + gcfg().page } }
+    { n: 'gắn nút vào quảng cáo', x: { instagram_user_id: gcfg().ig, call_to_action: { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } } } },
+    { n: 'dùng nút có sẵn trên bài', x: {} }
   ];
   const gmErrTxt = e => { const m = e.meta || {}, u = m.error_user_msg || '', t = m.message || ''; return (u || t || e.message) + (u && t && t !== u ? ' | ' + t : '') + (m.code ? ' [mã ' + m.code + (m.error_subcode ? '/' + m.error_subcode : '') + ']' : ''); };
   const gmMismatch = e => (e.meta || {}).error_subcode === 1487891 || /không tương thích với mục tiêu|incompatible with the objective/i.test(e.message || '');
-  const gmCreative = (name, p, btn) => mpost(gcfg().act + '/adcreatives', { name, object_story_id: p.id, call_to_action: { type: 'MESSAGE_PAGE', value: btn.v } });
+  const gmCreative = (name, p, btn) => mpost(gcfg().act + '/adcreatives', Object.assign({ name, object_story_id: p.id }, btn.x));
   async function gmEnsure(g, fresh) {
     const c = gcfg(), I = GM.info;
     if (!I.camp) {
@@ -6794,7 +6794,7 @@ else {
         try { ad = await mpost(gcfg().act + '/ads', { name: it.name, adset_id: s.id, creative: { creative_id: cr.id }, status: 'PAUSED' }); step('ad', 'ok'); break; }
         catch (e) { if (!gmMismatch(e)) throw e; why.push('• ' + btn.n + ', bước tạo quảng cáo: ' + gmErrTxt(e)); step('ad', ''); }
       }
-      if (!ad) { it.steps[s ? 'ad' : 'creative'] = 'err'; throw new Error('Meta không nhận nút "Gửi tin nhắn" cho bài này, app đã thử ' + why.length + ' kiểu:\n' + why.join('\n') + '\n'); }
+      if (!ad) { it.steps[s ? 'ad' : 'creative'] = 'err'; throw new Error('Bài này chưa có nút "Gửi tin nhắn" và Meta không cho app gắn thêm. Hãy thêm nút cho bài trong Ads Manager (Dùng bài viết có sẵn → nút Gửi tin nhắn), rồi quay lại lên bằng app.\nChi tiết:\n' + why.join('\n') + '\n'); }
       it.adId = ad.id; it.state = 'ok';
       const u = GM.used[it.p.id] || (GM.used[it.p.id] = { ads: 0, sets: {}, on: false }); u.ads++; u.sets[s.id] = ad.id;
     } catch (e) {
