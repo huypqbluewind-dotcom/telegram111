@@ -6746,15 +6746,16 @@ else {
     if (!GM.posts.some(p => p.id === id)) GM.posts.unshift({ id, message: (GM.used[id] || {}).message || 'Bài ' + m[2], pic: (GM.used[id] || {}).pic || '', url: 'https://www.facebook.com/' + id });
     GM.sel.add(id); render();
   }
-  async function gmCreative(name, p) {
-    const c = gcfg(), base = { name, object_story_id: p.id };
-    try { return { id: (await mpost(c.act + '/adcreatives', Object.assign({ call_to_action: { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } } }, base))).id, cta: true }; }
-    catch (e) {
-      // Một số bài không nhận thêm nút → dùng nguyên bài, báo để kiểm tra lại nút nhắn tin
-      if ((e.meta || {}).code !== 100) throw e;
-      return { id: (await mpost(c.act + '/adcreatives', base)).id, cta: false };
-    }
-  }
+  // Các kiểu gắn nút "Gửi tin nhắn" vào bài có sẵn, thử lần lượt. Không bao giờ dùng bài không nút:
+  // nhóm tối ưu tin nhắn sẽ từ chối với lỗi "không tương thích với mục tiêu" (1487891)
+  const gmBtns = () => [
+    { n: 'nút Messenger', v: { app_destination: 'MESSENGER' } },
+    { n: 'nút kèm link Messenger', v: { app_destination: 'MESSENGER', link: 'https://fb.com/messenger_doc/' } },
+    { n: 'nút kèm link m.me của page', v: { app_destination: 'MESSENGER', link: 'https://m.me/' + gcfg().page } }
+  ];
+  const gmErrTxt = e => { const m = e.meta || {}, u = m.error_user_msg || '', t = m.message || ''; return (u || t || e.message) + (u && t && t !== u ? ' | ' + t : '') + (m.code ? ' [mã ' + m.code + (m.error_subcode ? '/' + m.error_subcode : '') + ']' : ''); };
+  const gmMismatch = e => (e.meta || {}).error_subcode === 1487891 || /không tương thích với mục tiêu|incompatible with the objective/i.test(e.message || '');
+  const gmCreative = (name, p, btn) => mpost(gcfg().act + '/adcreatives', { name, object_story_id: p.id, call_to_action: { type: 'MESSAGE_PAGE', value: btn.v } });
   async function gmEnsure(g, fresh) {
     const c = gcfg(), I = GM.info;
     if (!I.camp) {
@@ -6782,9 +6783,18 @@ else {
       it.state = 'run';
       const old = GM.info.sets.find(x => x.name === gmAdsetName(g)), had = old && ((GM.used[it.p.id] || {}).sets || {})[old.id];
       if (had) { it.state = 'dup'; it.adId = had; it.adsetId = old.id; return gmRender(); }
-      step('creative', 'run'); const cr = await gmCreative(it.name, it.p); it.cta = cr.cta; step('creative', 'ok');
-      step('adset', 'run'); const s = await gmEnsure(g, fresh); it.adsetId = s.id; step('adset', 'ok');
-      step('ad', 'run'); const ad = await mpost(gcfg().act + '/ads', { name: it.name, adset_id: s.id, creative: { creative_id: cr.id }, status: 'PAUSED' }); step('ad', 'ok');
+      let s = null, ad = null; const why = [];
+      for (const btn of gmBtns()) {
+        let cr; step('creative', 'run');
+        try { cr = await gmCreative(it.name, it.p, btn); }
+        catch (e) { if ((e.meta || {}).code !== 100) throw e; why.push('• ' + btn.n + ', bước tạo mẫu: ' + gmErrTxt(e)); continue; }
+        step('creative', 'ok');
+        if (!s) { step('adset', 'run'); s = await gmEnsure(g, fresh); it.adsetId = s.id; step('adset', 'ok'); }
+        step('ad', 'run');
+        try { ad = await mpost(gcfg().act + '/ads', { name: it.name, adset_id: s.id, creative: { creative_id: cr.id }, status: 'PAUSED' }); step('ad', 'ok'); break; }
+        catch (e) { if (!gmMismatch(e)) throw e; why.push('• ' + btn.n + ', bước tạo quảng cáo: ' + gmErrTxt(e)); step('ad', ''); }
+      }
+      if (!ad) { it.steps[s ? 'ad' : 'creative'] = 'err'; throw new Error('Meta không nhận nút "Gửi tin nhắn" cho bài này, app đã thử ' + why.length + ' kiểu:\n' + why.join('\n') + '\n'); }
       it.adId = ad.id; it.state = 'ok';
       const u = GM.used[it.p.id] || (GM.used[it.p.id] = { ads: 0, sets: {}, on: false }); u.ads++; u.sets[s.id] = ad.id;
     } catch (e) {
@@ -6860,9 +6870,8 @@ else {
     const icon = v => v === 'ok' ? '<span class="good">✓</span>' : v === 'err' ? '<span class="bad">✕</span>' : v === 'run' ? '<span style="color:var(--blue)">…</span>' : '<span class="faint">○</span>';
     const item = it => `<div class="card" style="margin-top:10px;${it.state === 'err' ? 'border-color:var(--kill-bd);background:var(--kill-bg)' : ''}"><div class="row between" style="gap:8px;align-items:flex-start"><span class="b sm" style="word-break:break-word">${esc(it.name)}</span>${it.state === 'dup' ? '<span class="pill">Đã có</span>' : stateTag(it.state)}</div>
       ${res || it.state === 'dup' ? '' : `<div class="xs" style="line-height:1.8;margin-top:4px">${GSTEPS.map(([k, l]) => `<div>${icon(it.steps[k])} ${l}</div>`).join('')}</div>`}
-      ${it.state === 'dup' ? '<div class="xs muted" style="margin-top:4px">Bài này đã có quảng cáo trong nhóm, không tạo thêm.</div>' : ''}${it.state === 'err' ? `<div class="sm bad" style="margin-top:4px">${esc(it.msg)}</div>` : ''}
+      ${it.state === 'dup' ? '<div class="xs muted" style="margin-top:4px">Bài này đã có quảng cáo trong nhóm, không tạo thêm.</div>' : ''}${it.state === 'err' ? `<div class="sm bad" style="margin-top:4px;white-space:pre-wrap;word-break:break-word">${esc(it.msg)}</div>` : ''}
       ${res && it.state === 'wait' ? '<div class="xs muted" style="margin-top:4px">Chưa chạy.</div>' : ''}
-      ${it.state === 'ok' && !it.cta ? '<div class="xs" style="margin-top:4px;color:#fde68a">Meta không nhận thêm nút nhắn tin cho bài này. Xem trước trên Ads Manager để chắc bấm vào là mở Messenger.</div>' : ''}
       ${res && it.adId ? `<div class="acts">${it.state === 'ok' ? `<button class="btn p grow" data-lq="activate" data-ad="${esc(it.adId)}">Bật quảng cáo</button>` : ''}<a class="btn grow" style="text-align:center" target="_blank" rel="noopener" href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${esc(gcfg().act.replace('act_', ''))}&selected_adset_ids=${esc(it.adsetId)}&selected_ad_ids=${esc(it.adId)}">Xem trên Ads Manager</a></div>` : ''}</div>`;
     return `<div class="b lg">${res ? 'Kết quả lên ads' : 'Đang lên ads…'}</div><div class="xs muted">Gomie · ${esc(R.g.name)}${res ? '' : ' · giữ app mở, không khoá màn hình'}</div>
       ${R.err ? `<div class="banner err" style="margin-top:10px">${esc(R.err)}</div>` : ''}
