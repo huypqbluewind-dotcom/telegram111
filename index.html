@@ -1905,13 +1905,19 @@ function toggleAcc(id) {
 // =====================================================================
 //  LỚP DỮ LIỆU
 // =====================================================================
-async function gget(path, params, maxPages = 15) {
+// Meta từ chối khi một lượt xin quá nhiều dữ liệu ("Please reduce the amount of data"): giảm số dòng mỗi lượt rồi thử lại, và nhớ mức đã chạy được
+const GLIM = {};
+const isTooBig = e => /reduce the amount of data/i.test((e && e.message) || '');
+async function gget(path, params, maxPages = 15, floor = 10) {
   if (demoMode) return DEMO.api(path, params);
+  const lk = path + '|' + ((params && params.level) || ''), want = +(params && params.limit) || 0;
+  let lim = want ? Math.min(want, GLIM[lk] || want) : 0, pages = want && lim ? Math.min(300, Math.ceil(maxPages * want / lim)) : maxPages;
+  if (lim !== want) params = Object.assign({}, params, { limit: lim });
   const token = getToken();
   const qs = new URLSearchParams(Object.assign({}, params, { access_token: token }));
   let url = GRAPH + path + '?' + qs.toString();
   let out = [];
-  for (let i = 0; i < maxPages && url; i++) {
+  for (let i = 0; i < pages && url; i++) {
     const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), 25000);
     let res;
     try { res = await fetch(url, { signal: ctrl.signal }); }
@@ -1920,12 +1926,18 @@ async function gget(path, params, maxPages = 15) {
     const j = await res.json().catch(() => ({}));
     if (!res.ok || j.error) {
       const e = j.error || {};
+      if (isTooBig(e)) {
+        const less = [100, 25, 10].find(x => x < lim && x >= floor);
+        if (less) { lim = less; pages = Math.min(300, i + Math.ceil(maxPages * want / less)); const u = new URL(url); u.searchParams.set('limit', less); url = u.toString(); i--; continue; }
+        const err = new Error('Meta báo tài khoản có quá nhiều dữ liệu cho một lượt tải. Bấm tải lại sau ít phút.'); err.code = e.code; err.big = true; throw err;
+      }
       const msg = e.code === 190 ? 'Token đã hết hạn hoặc không hợp lệ. Vào ⚙️ Cài đặt để dán token mới.'
         : e.code === 17 || e.code === 80004 || e.code === 613 || e.code === 4 ? 'Meta đang giới hạn tần suất gọi API (có thể kéo dài 15–60 phút). App đã tạm dừng tự tải lại và đang giữ dữ liệu cũ.'
         : (e.error_user_msg || e.message || ('Lỗi Meta API (' + res.status + ')'));
       if (e.code === 17 || e.code === 80004 || e.code === 613 || e.code === 4) LS.set('ao_rl', Date.now() + 15 * 60e3);
       const err = new Error(msg); err.code = e.code; throw err;
     }
+    if (want && lim < want) GLIM[lk] = lim;
     if (Array.isArray(j.data)) out = out.concat(j.data); else return j;
     url = j.paging && j.paging.next ? j.paging.next : null;
   }
@@ -2022,6 +2034,11 @@ function loadProjectIfNeeded() {
 // Số liệu cấp QUẢNG CÁO (nặng nhất) chỉ tải khi bạn mở tab Quảng cáo / Creative hoặc bấm "Tải ngay"
 let adLoading = false;
 function adScopeAccs() { return D && D.accounts ? D.accounts.filter(a => inScope(a.project, a.id)) : []; }
+/** Bảng Quảng cáo / Creative trống: nói rõ là đang tải, tải lỗi, hay thật sự không có. */
+function adEmpty(text) {
+  if (adLoading) return '<span class="spin" style="display:inline-block">⟳</span> Đang tải quảng cáo…';
+  return adsLoaded() ? text : 'Chưa tải được quảng cáo.<br><button class="btn p" data-act="loadAds" style="margin-top:8px">Tải lại</button>';
+}
 function adsLoaded() { const L = adScopeAccs(); return !!L.length && L.every(a => D.adFetched && D.adFetched[a.id]); }
 // full = true: cần đủ 15 ngày + cả quảng cáo đã tắt (tab Quảng cáo/Creative); full = false: bản nhẹ cho "Việc cần làm" (11 ngày, chỉ quảng cáo đang chạy)
 function adNeed(a, full, now) {
@@ -2046,7 +2063,7 @@ async function loadAdLevel(manual, full) {
   const A = { ads: {}, insAd: {}, f7ad: {} }, ok = [];
   try {
     await runPool(accs, 2, async acc => {
-      try { await fetchAccountAds(acc, D.days, D, A, !full); ok.push(acc.id); }
+      try { await fetchAccountAds(acc, D.days, D, A, !full); ok.push(acc.id); D.errors = (D.errors || []).filter(x => !x.startsWith(acc.name + ' (quảng cáo)')); }
       catch (e) { D.errors = (D.errors || []).filter(x => !x.startsWith(acc.name + ' (quảng cáo)')).concat(acc.name + ' (quảng cáo): ' + e.message); }
     });
     if (D === mine) {
@@ -2076,7 +2093,13 @@ function dayChunks(days, n) {
   return out;
 }
 async function insChunks(accId, params, days, n) {
-  const parts = await Promise.all(dayChunks(days, n).map(tr => gget(accId + '/insights', Object.assign({}, params, { time_range: tr, time_increment: 1, limit: 500 }, attrParams()))));
+  // Vẫn quá nhiều dù đã giảm số dòng: chia đôi khoảng ngày tới khi còn 1 ngày
+  const load = async ds => {
+    try { return await gget(accId + '/insights', Object.assign({}, params, { time_range: dayChunks(ds, 1)[0], time_increment: 1, limit: 500 }, attrParams()), 15, ds.length > 1 ? 100 : 10); }   // còn nhiều ngày thì chia ngày trước, đỡ tốn lượt gọi
+    catch (e) { if (!e.big || ds.length < 2) throw e; const h = Math.ceil(ds.length / 2); return (await load(ds.slice(0, h))).concat(await load(ds.slice(h))); }
+  };
+  const size = Math.ceil(days.length / n), cut = []; for (let i = 0; i < days.length; i += size) cut.push(days.slice(i, i + size));
+  const parts = await Promise.all(cut.map(load));
   return [].concat(...parts);
 }
 async function runPool(items, n, fn) {
@@ -2129,7 +2152,7 @@ async function fetchAccountCore(acc, days, store, incPrev) {
 async function fetchAccountAds(acc, days, store, A, light) {
   const proj = acc.project, ev = S.events[proj] || 'complete_registration';
   const [ads, insAd, f7ad] = await Promise.all([
-    gget(acc.id + '/ads', { effective_status: '["ACTIVE","PENDING_REVIEW","DISAPPROVED","WITH_ISSUES","IN_PROCESS","PREAPPROVED"]', fields: 'id,name,adset_id,campaign_id,effective_status,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}', limit: 500 }),
+    gget(acc.id + '/ads', { effective_status: '["ACTIVE","PENDING_REVIEW","DISAPPROVED","WITH_ISSUES","IN_PROCESS","PREAPPROVED"]', fields: 'id,name,adset_id,campaign_id,effective_status,creative{id,thumbnail_url,effective_object_story_id,instagram_permalink_url,image_hash,video_id,object_type}', limit: 100 }, 75),
     insChunks(acc.id, Object.assign({ level: 'ad', fields: 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,outbound_clicks,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions' }, light ? { filtering: JSON.stringify([{ field: 'ad.effective_status', operator: 'IN', value: ['ACTIVE'] }]) } : {}), light ? days.slice(0, 11) : days, 3),
     gget(acc.id + '/insights', { level: 'ad', date_preset: 'last_7d', fields: 'ad_id,reach,frequency', limit: 500 }).catch(() => [])
   ]);
@@ -3641,7 +3664,7 @@ function renderAmTable() {
   let h = `<table class="am num"><thead><tr><th class="nm" data-amsort="name"><div class="row" style="gap:10px"><input type="checkbox" class="chk" data-amall ${allSel ? 'checked' : ''} aria-label="Chọn tất cả" style="width:17px;height:17px"><span style="width:34px;text-align:center">Bật</span><span>${amLvl === 'campaign' ? 'Chiến dịch' : amLvl === 'adset' ? 'Nhóm quảng cáo' : 'Quảng cáo'} ${arrow('name')}</span></div></th>`;
   cols.forEach(([key, lbl, cls]) => { h += `<th data-amsort="${key}" class="${amSort.k === key ? 'sorted' : ''} ${cls || ''}" style="${cls === 'l' ? 'text-align:left' : ''}">${lbl} ${arrow(key)}</th>`; });
   h += '</tr></thead><tbody>';
-  if (!rows.length) h += `<tr><td class="nm" style="color:var(--muted-foreground)">Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.</td>${cols.map(() => '<td></td>').join('')}</tr>`;
+  if (!rows.length) h += `<tr><td class="nm" style="color:var(--muted-foreground)">${amLvl === 'ad' ? adEmpty('Không có quảng cáo nào khớp bộ lọc.') : `Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.`}</td>${cols.map(() => '<td></td>').join('')}</tr>`;
   rows.slice(0, 400).forEach(r => {
     const K = targetFor(r.project).v;
     const dcls = statusDot(r.m, K, r.project);
@@ -3707,7 +3730,7 @@ function renderAmCards(allRows, rows, sel, recMap, REC_LBL, SALES, RT) {
       <div class="ft"><span class="dl ${r.dl.c}"><i></i><span>${esc(r.dl.t)}</span></span><span class="xs muted">${r.bud.edit ? `<span class="bud" data-open="${r.lvl}:${r.id}">${esc(r.bud.t)}</span>` : esc(r.bud.t)}${r.bud.sub ? ' · ' + r.bud.sub : ''}</span></div>
       ${paceHtml(r.pace)}
       <div class="ft"><span><button class="lnk" data-open="${r.lvl}:${r.id}">📊 Chi tiết</button>${r.lvl === 'adset' ? ' · <button class="lnk" data-dup="' + esc(r.id) + '">⧉ Nhân bản</button>' : ''}</span></div></div>`;
-  }).join('') || `<div class="empty">Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.</div>`;
+  }).join('') || `<div class="empty">${amLvl === 'ad' ? adEmpty('Không có quảng cáo nào khớp bộ lọc.') : `Không có ${AM_LVL_NAME[amLvl]} nào khớp bộ lọc.`}</div>`;
   // thẻ tổng
   const t = emptyM(); allRows.forEach(r => addInto(t, r.m)); fin(t);
   const totTiles = [tile('Chi tiêu', k(t.s)), tile(resultLabel(), nf.format(t.r)), tile(costLabel(), t.r ? k(t.cpr) : '—')]
@@ -3958,7 +3981,7 @@ function renderCreativeTable() {
   const cols = [['rank', 'Hạng'], ['n', 'Số QC / nhóm'], ['r', resultLabel()], ['cpr', 'Chi phí / ' + resultLabel().toLowerCase()], ['s', 'Số tiền đã chi tiêu'], ['ctrL', 'CTR (liên kết)'], ['cpm', 'CPM'], ['hook', 'Xem 3 giây / hiển thị'], ['hold', 'ThruPlay / 3 giây'], ['comp', 'Xem hết / 3 giây']];
   const arrow = kk => crSort.k === kk ? `<span class="ar">${crSort.d < 0 ? '▼' : '▲'}</span>` : '';
   let h = `<table class="am num"><thead><tr><th class="nm" data-crsort="name">Creative ${arrow('name')}</th>${cols.map(([kk, l]) => `<th data-crsort="${kk}" class="${crSort.k === kk ? 'sorted' : ''}">${l} ${arrow(kk)}</th>`).join('')}</tr></thead><tbody>`;
-  if (!rows.length) h += `<tr><td class="nm muted">Không có creative nào trong kỳ này.</td>${cols.map(() => '<td></td>').join('')}</tr>`;
+  if (!rows.length) h += `<tr><td class="nm muted">${adEmpty('Không có creative nào trong kỳ này.')}</td>${cols.map(() => '<td></td>').join('')}</tr>`;
   const medal = n => n === 1 ? '🥇' : n === 2 ? '🥈' : n === 3 ? '🥉' : '#' + n;
   rows.slice(0, 300).forEach(g => {
     const cp = amCompare ? g.pm : null;
@@ -4819,7 +4842,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'bkFi
 
 // ---------- PHIÊN BẢN ----------
 // Mỗi lần phát hành giao diện mới thì tăng WEB_VER, app dựa vào đó để biết đã có bản mới.
-const WEB_VER = '2.5.5', WEB_DATE = '01/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
+const WEB_VER = '2.5.6', WEB_DATE = '02/01/2027', APK_URL = 'https://github.com/huypqbluewind-dotcom/telegram111/releases/download/android/AdsOptimizer.apk';
 const VER = { busy: false, web: '', apk: 0, err: '', msg: '' };
 function apkMine() { try { return window.AdsApp && AdsApp.apk ? +AdsApp.apk() || 0 : 0; } catch (e) { return 0; } }
 function verHtml() {
@@ -5815,7 +5838,7 @@ document.addEventListener('click', ev => {
   }
   switch (ds.act) {
     case 'refresh': if (currentProject === 'TIK') fetchTik(); else { fetchAll(); } break;
-    case 'loadAds': loadAdLevel(true, false); break;
+    case 'loadAds': loadAdLevel(true, currentTab === 'perf'); break;
     case 'openLook': openLook(); break;
     case 'tikToSettings': switchTab('set'); break;
     case 'tikDemo': TIK.demo = true; TIK.data = null; TIK.err = ''; if (currentProject !== 'TIK') { currentProject = 'TIK'; LS.set('ao_project', 'TIK'); } closeSheet(); renderAll(); fetchTik(); if (currentTab === 'set') switchTab('todo'); break;
